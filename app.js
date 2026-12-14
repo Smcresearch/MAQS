@@ -610,6 +610,7 @@ function renderOverview() {
 
   renderLiveStrip();
   renderPeriods();
+  renderRolling();
   renderSectorPie('overviewSectorPie');
 
   const pts = VKEYS.map(v => ({
@@ -815,6 +816,59 @@ function renderPeriods() {
         ${rows.map(x => line(x.label, periodNote(x), x.val, x.bench, false, x.ma)).join('')}
       </tbody>
     </table></div>`;
+}
+
+/* Rolling 1-year and 3-year returns, date-wise: windows ending on the last
+   completed month-end and stepping back one year at a time (30 Nov 2026,
+   30 Nov 2025, ...), every benchmark over exactly the same months. 3-year
+   figures are annualised. Below each, the spread over EVERY month-end window
+   (average / worst / best and how often MAQS beat each benchmark). Model book,
+   completed months only, like the Trailing Returns card. */
+function renderRolling() {
+  const card = document.getElementById('rolling-card');
+  if (!card) return;
+  const rows = mon();
+  const ms = rows.map(r => r.trade_month);
+  const mas = maList();
+  const r = run();
+  const series = [['MAQS', rows.map(x => x.port_ret)], [r.bench_name, rows.map(x => x.bench_ret)],
+                  ...mas.map(k => [maName(k), maRets(k)])];
+  const win = (xs, a, b, L) => Math.pow(xs.slice(a, b).reduce((g, v) => g * (1 + v), 1), 12 / L) - 1;
+  const lastDay = m => { const d = new Date(mEnd(m)); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+  const prevM = m => { const [y, n] = m.split('-').map(Number); return n === 1 ? `${y - 1}-12` : `${y}-${String(n - 1).padStart(2, '0')}`; };
+  const cell = (v, bold) => `<td class="mono ${tone(v)}"${bold ? ' style="font-weight:600"' : ''}>${spct(v)}</td>`;
+  const head = first => `<thead><tr><th>${first}</th><th>MAQS</th>${series.slice(1).map(([n]) =>
+    `<th>${n.replace('NSE Multi Asset ', 'MA ')}</th><th>vs ${n.replace('NSE Multi Asset ', 'MA ')}</th>`).join('')}</tr></thead>`;
+  const n = ms.length;
+  let html = '';
+  for (const [L, name] of [[12, '1 Year'], [36, '3 Years']]) {
+    if (n < L) continue;
+    const dated = [];
+    for (let j = n; j >= L; j -= 12) {
+      const v = series.map(([, xs]) => win(xs, j - L, j, L));
+      dated.push(`<tr><td>${lastDay(prevM(ms[j - L]))} → ${lastDay(ms[j - 1])}</td>${cell(v[0], true)}${
+        v.slice(1).map(b => cell(b) + cell(v[0] - b, true)).join('')}</tr>`);
+    }
+    const all = series.map(([, xs]) => { const o = []; for (let j = L; j <= n; j++) o.push(win(xs, j - L, j, L)); return o; });
+    const avg = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const beat = i => all[0].filter((v, t) => v > all[i][t]).length;
+    const stat = (lab, f) => `<tr><td class="text-muted">${lab}</td>${cell(f(all[0]))}${all.slice(1).map(xs => cell(f(xs)) + '<td></td>').join('')}</tr>`;
+    html += `
+      <h4 style="margin:1rem 0 .4rem">${name}${L > 12 ? ' <span class="text-muted" style="font-size:.75rem">(annualised, % p.a.)</span>' : ''}</h4>
+      <div style="overflow-x:auto"><table class="data-table">${head('Period (close → close)')}<tbody>
+        ${dated.join('')}
+        <tr><td colspan="${2 * series.length}" style="height:.4rem;border:none"></td></tr>
+        <tr><td colspan="${2 * series.length}" class="text-muted" style="font-size:.75rem">Every month-end: ${all[0].length} overlapping ${L}-month windows, ending ${fmtMonth(ms[L - 1])} … ${fmtMonth(ms[n - 1])}</td></tr>
+        ${stat('Average', avg)}${stat('Worst', xs => Math.min(...xs))}${stat('Best', xs => Math.max(...xs))}
+        <tr><td class="text-muted">MAQS beat it</td><td></td>${all.slice(1).map((_, i) =>
+          `<td></td><td class="mono" style="font-weight:600">${beat(i + 1)}/${all[0].length}</td>`).join('')}</tr>
+      </tbody></table></div>`;
+  }
+  card.style.display = html ? '' : 'none';
+  document.getElementById('rolling-sub').textContent =
+    `Date-wise: periods ending ${lastDay(ms[n - 1])}, stepping back one year at a time · ` +
+    `"vs" = MAQS less that benchmark over the same dates · completed months only`;
+  document.getElementById('rolling-container').innerHTML = html;
 }
 
 /* The muted note beside a period's label: how many months it spans, plus the
