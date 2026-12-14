@@ -611,6 +611,7 @@ function renderOverview() {
   renderLiveStrip();
   renderPeriods();
   renderRolling();
+  renderCapture();
   renderSectorPie('overviewSectorPie');
 
   const pts = VKEYS.map(v => ({
@@ -824,6 +825,28 @@ function renderPeriods() {
    figures are annualised. Below each, the spread over EVERY month-end window
    (average / worst / best and how often MAQS beat each benchmark). Model book,
    completed months only, like the Trailing Returns card. */
+/* The same windows ending on EVERY trading day, from rolling_daily.js (Host_portfolio/scratch/maqs_daily.py:
+   MAQS rebuilt day by day from each month's book, pinned to the published month-ends; benchmarks from daily
+   closes). Skipped quietly if the file is absent. keys = ROLLING_DAILY series names in this table's column order. */
+function dailyRows(yrs, keys, span) {
+  const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY.windows[`${yrs}Y`];
+  if (!w) return '';
+  const fmtD = d => { const [y, m, dd] = d.split('-'); return `${+dd} ${MON[+m - 1]} ${y}`; };
+  const cell = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`;
+  const st = (lab, f) => `<tr><td class="text-muted">${lab}</td>${keys.map((k, i) => {
+    const x = w.stats[k];
+    return (x ? cell(f(x)) : '<td>—</td>') + (i ? '<td></td>' : '');
+  }).join('')}</tr>`;
+  return `
+        <tr><td colspan="${span}" style="height:.4rem;border:none"></td></tr>
+        <tr><td colspan="${span}" class="text-muted" style="font-size:.75rem">Every trading day: ${w.days} overlapping windows, ending ${fmtD(w.first)} … ${fmtD(w.last)}</td></tr>
+        ${st('Average', x => x.avg)}${st('Worst', x => x.min)}${st('Best', x => x.max)}
+        <tr><td class="text-muted">MAQS beat it</td><td></td>${keys.slice(1).map(k =>
+          `<td></td><td class="mono" style="font-weight:600">${w.beat[k] ?? '—'}/${w.days} days</td>`).join('')}</tr>
+        <tr><td class="text-muted">Smallest lead</td><td></td>${keys.slice(1).map(k =>
+          `<td></td><td class="mono ${tone(w.lead_min[k])}">${spct(w.lead_min[k])}</td>`).join('')}</tr>`;
+}
+
 function renderRolling() {
   const card = document.getElementById('rolling-card');
   if (!card) return;
@@ -861,7 +884,8 @@ function renderRolling() {
         <tr><td colspan="${2 * series.length}" class="text-muted" style="font-size:.75rem">Every month-end: ${all[0].length} overlapping ${L}-month windows, ending ${fmtMonth(ms[L - 1])} … ${fmtMonth(ms[n - 1])}</td></tr>
         ${stat('Average', avg)}${stat('Worst', xs => Math.min(...xs))}${stat('Best', xs => Math.max(...xs))}
         <tr><td class="text-muted">MAQS beat it</td><td></td>${all.slice(1).map((_, i) =>
-          `<td></td><td class="mono" style="font-weight:600">${beat(i + 1)}/${all[0].length}</td>`).join('')}</tr>
+          `<td></td><td class="mono" style="font-weight:600">${beat(i + 1)}/${all[0].length} months</td>`).join('')}</tr>
+        ${dailyRows(L / 12, series.map(([nm]) => nm === r.bench_name ? 'Nifty 500' : nm), 2 * series.length)}
       </tbody></table></div>`;
   }
   card.style.display = html ? '' : 'none';
@@ -869,6 +893,46 @@ function renderRolling() {
     `Date-wise: periods ending ${lastDay(ms[n - 1])}, stepping back one year at a time · ` +
     `"vs" = MAQS less that benchmark over the same dates · completed months only`;
   document.getElementById('rolling-container').innerHTML = html;
+}
+
+/* Upside / downside capture vs each benchmark, monthly, completed months. Geometric: MAQS's average monthly
+   return (compounded) in the benchmark's up (down) months / the benchmark's own in those months. Up 120% =
+   MAQS gained 1.2x what the benchmark gained in its up months; down 20% = it took 0.2x of the falls. */
+function captureOf(p, b) {
+  const geo = xs => xs.length ? Math.pow(xs.reduce((g, v) => g * (1 + v), 1), 1 / xs.length) - 1 : null;
+  const side = up => {
+    const i = b.map((v, k) => k).filter(k => up ? b[k] > 0 : b[k] < 0);
+    const gp = geo(i.map(k => p[k])), gb = geo(i.map(k => b[k]));
+    return { n: i.length, cap: gp == null || !gb ? null : gp / gb };
+  };
+  const u = side(true), d = side(false);
+  return { up: u.cap, down: d.cap, nUp: u.n, nDown: d.n, ratio: u.cap != null && d.cap ? u.cap / d.cap : null };
+}
+
+function renderCapture() {
+  const card = document.getElementById('capture-card');
+  if (!card) return;
+  const rows = mon(), r = run(), n = rows.length;
+  const p = rows.map(x => x.port_ret);
+  const benches = [[r.bench_name, rows.map(x => x.bench_ret)], ...maList().map(k => [maName(k), maRets(k)])];
+  const periods = [['1 Year', 12], ['3 Years', 36], ['Since inception', n]].filter(([, L]) => L <= n);
+  const c = v => v == null ? '<td>—</td>' : `<td class="mono">${(v * 100).toFixed(1)}%</td>`;
+  const short = nm => nm.replace('NSE Multi Asset ', 'MA ');
+  document.getElementById('capture-sub').textContent =
+    `Monthly, completed months to ${fmtMonth(rows[n - 1].trade_month)} · upside above 100% and downside below 100% are both good · ratio = up ÷ down`;
+  document.getElementById('capture-container').innerHTML = `
+    <div style="overflow-x:auto"><table class="data-table">
+      <thead><tr><th>Period</th>${benches.map(([nm]) =>
+        `<th colspan="3" style="text-align:center">vs ${short(nm)}</th>`).join('')}</tr>
+      <tr><th></th>${benches.map(() => '<th>Upside</th><th>Downside</th><th>Ratio</th>').join('')}</tr></thead>
+      <tbody>${periods.map(([lab, L]) => `<tr><td>${lab} <span class="text-muted" style="font-size:.7rem">${L} mo</span></td>${
+        benches.map(([, b]) => {
+          const x = captureOf(p.slice(n - L), b.slice(n - L));
+          return c(x.up).replace('<td', `<td title="${x.nUp} up months"`) + c(x.down).replace('<td', `<td title="${x.nDown} down months"`)
+            + `<td class="mono" style="font-weight:600">${x.ratio == null ? '—' : x.ratio.toFixed(2)}</td>`;
+        }).join('')}</tr>`).join('')}
+      </tbody></table></div>
+    <div class="text-muted" style="font-size:.72rem;margin-top:.5rem">Few down months make the 1-year ratio jump (a downside near 0% sends it very high); the since-inception figures are the steadier read. Hover a cell for the month count.</div>`;
 }
 
 /* The muted note beside a period's label: how many months it spans, plus the
