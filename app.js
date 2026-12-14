@@ -292,6 +292,17 @@ const money = v => '₹' + Math.round(v).toLocaleString('en-IN');
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fmtMonth = m => MON[+String(m).slice(5, 7) - 1] + ' ' + String(m).slice(0, 4);
 
+/* Market cap + NSE size tier under a stock's name (mcap.js, Host_portfolio/scratch/maqs_mcap.py).
+   Today's market cap, not the cap in the month shown. Bullion ETFs and unknown names get nothing. */
+const TIER_COLOR = { Large: '#60a5fa', Mid: '#a78bfa', Small: '#fbbf24', Micro: '#f87171' };
+function capTag(sym) {
+  const c = typeof MCAP !== 'undefined' && MCAP[sym];
+  if (!c) return '';
+  const t = c.t ? `<span style="color:${TIER_COLOR[c.t]}">${c.t}</span>` : 'No tier';
+  const cr = c.cr != null ? ` · ₹${c.cr.toLocaleString('en-IN')} Cr` : '';
+  return `<div style="font-size:.62rem;font-weight:500;opacity:.85;white-space:nowrap" title="Market cap at ${MCAP_AS_OF} prices; tier = NSE index list">${t}${cr}</div>`;
+}
+
 /* ── GLOBAL CONTROLS ─────────────────────────── */
 /* switchUniverse / switchVariant are gone: MAQS is a single strategy, so the
    universe and sleeve are fixed at UNIVERSE / SLEEVE and there is nothing to
@@ -1144,7 +1155,7 @@ function openHeatModal(monthStr) {
           <tbody>
             ${holds.map((h, i) => `<tr${h.m ? ' style="background:rgba(244,185,66,.08)"' : ''}>
               <td class="text-muted mono" style="font-size:.65rem">${i + 1}</td>
-              <td class="mono" style="font-weight:700;color:${h.m ? '#f4b942' : 'inherit'}">${h.s}</td>
+              <td class="mono" style="font-weight:700;color:${h.m ? '#f4b942' : 'inherit'}">${h.s}${capTag(h.s)}</td>
               <td class="text-muted" style="font-size:.68rem">${h.sec}</td>
               <td class="mono text-muted">${h.w != null ? h.w + '%' : '—'}</td>
               <td class="mono" id="iw${i}">—</td>
@@ -1968,7 +1979,7 @@ function renderChurning() {
     <thead><tr><th>Stock</th><th>Entries</th><th>Months Held</th><th>Avg Spell</th>
       <th class="text-emerald">LT</th><th class="text-rose">ST</th><th>Contribution</th></tr></thead>
     <tbody>${top.map(e => `
-      <tr><td style="font-weight:600">${e.sym}</td>
+      <tr><td style="font-weight:600">${e.sym}${capTag(e.sym)}</td>
         <td class="mono">${e.spells}</td>
         <td class="mono">${e.months}</td>
         <td class="mono">${num(e.months / e.spells, 1)} mo</td>
@@ -2049,7 +2060,7 @@ function renderHoldings() {
   document.getElementById('holdingsBody').innerHTML = rows.map((h, i) => `
     <tr${h.is_metal ? ' style="background:rgba(244,185,66,.08)"' : ''}>
       <td class="mono text-muted">${h.rank}</td>
-      <td class="mono" style="font-weight:600;color:${h.is_metal ? '#f4b942' : 'var(--cyan)'}">${h.symbol}</td>
+      <td class="mono" style="font-weight:600;color:${h.is_metal ? '#f4b942' : 'var(--cyan)'}">${h.symbol}${capTag(h.symbol)}</td>
       <td class="text-muted" style="font-size:.7rem">${h.sector}</td>
       <td class="mono text-muted">${pct(h.weight, 2)}</td>
       <td class="mono" id="pw${i}">—</td>
