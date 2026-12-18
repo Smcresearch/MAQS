@@ -71,6 +71,7 @@
       <button class="nav-btn"        data-tab="bullion"   onclick="switchTab('bullion')">Bullion Analytics</button>
       <button class="nav-btn"        data-tab="churning"  onclick="switchTab('churning')">Churning Analysis</button>
       <button class="nav-btn"        data-tab="portfolio" onclick="switchTab('portfolio')">Live Portfolio</button>
+      <button class="nav-btn"        data-tab="liquid"    onclick="switchTab('liquid')">Liquid ≥ ₹5 Cr</button>
     </nav>
 
     <!-- THE SLEEVE — fixed, stated rather than selected -->
@@ -490,6 +491,18 @@
     <!-- ═══════════════════════════════════════ -->
     <!-- TAB: LIVE PORTFOLIO                     -->
     <!-- ═══════════════════════════════════════ -->
+    <section id="tab-liquid" class="tab-pane">
+      <div class="glass-card">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">MAQS — Liquid Version (daily turnover ≥ ₹5 Cr)</h3>
+            <span class="card-sub">Stocks picked only from names trading at least ₹5 Cr a day · completed months · model book</span>
+          </div>
+        </div>
+        <div id="liquid-container" style="padding:.25rem 1rem 1rem"></div>
+      </div>
+    </section>
+
     <section id="tab-portfolio" class="tab-pane">
       <div class="kpi-grid" id="portKpis" style="margin-bottom:1.5rem"></div>
       <div class="grid-2-1">
@@ -566,7 +579,8 @@
   <script src="holdings.js?v=12"></script>
   <script src="mcap.js?v=1"></script>
   <script src="rolling_daily.js?v=1"></script>
-  <script src="app.js?v=23"></script>
+  <script src="liq5.js?v=1"></script>
+  <script src="app.js?v=24"></script>
   <script src="factsheet.js?v=13"></script>
 </body>
 </html>

@@ -550,6 +550,7 @@ function renderTab(tab) {
   if (tab === 'bullion')   renderBullion();
   if (tab === 'churning')  renderChurning();
   if (tab === 'portfolio') renderPortfolio();
+  if (tab === 'liquid')    renderLiquid();
 }
 
 /* ══════════════════════════════════════════════
@@ -1666,6 +1667,84 @@ function renderPeriodRatios() {
         ${relRow('Capture ratio', m => N(m.cap.ratio), 'Upside ÷ downside; >1 good')}
         ${relRow('Months MAQS beat it', m => `<td class="mono">${m.beat}/${L}</td>`)}
       </tbody></table></div>`;
+}
+
+/* ══════════════════════════════════════════════
+   LIQUID ≥ ₹5 CR — the same strategy, stock pool limited to names whose median daily turnover
+   (close × volume) over the last 60 sessions was at least ₹5 Cr at each signal month (liq5.js).
+══════════════════════════════════════════════ */
+let LIQ_PERIOD = 3;
+function renderLiquid() {
+  const el = document.getElementById('liquid-container');
+  if (!el) return;
+  if (typeof LIQ5 === 'undefined') { el.innerHTML = '<div class="text-muted">liq5.js not loaded.</div>'; return; }
+  const L5 = LIQ5, rows = mon(), n = rows.length;
+  const byM = Object.fromEntries(L5.monthly.map(x => [x.trade_month, x.port_ret]));
+  const ms = rows.map(x => x.trade_month), rf = rows.map(x => x.rf), mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const series = [[`MAQS ≥ ₹${L5.min_turnover_cr} Cr`, ms.map(m => byM[m])], ['MAQS (no screen)', rows.map(x => x.port_ret)],
+                  ['Nifty 500', rows.map(x => x.bench_ret)], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
+  if (series[0][1].some(v => v == null)) { el.innerHTML = '<div class="text-muted">liq5.js months do not match the main book — rebuild it.</div>'; return; }
+  const periods = [['1 Year', 12], ['3 Years', 36], ['5 Years', 60], ['Since inception', n]];
+  if (periods[LIQ_PERIOD][1] > n) LIQ_PERIOD = 3;
+  const L = periods[LIQ_PERIOD][1], sl = a => a.slice(n - L), r_ = sl(rf), N500 = sl(series[2][1]);
+  const M_ = series.map(([, xs]) => {
+    const x = sl(xs), m = computeMetrics(x, N500, r_), c = captureOf(x, N500);
+    return { ...m, cap: c, pos: x.filter(v => v > 0).length };
+  });
+  const S = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`, Pc = v => `<td class="mono">${pct(v)}</td>`, N = v => `<td class="mono">${num(v)}</td>`;
+  const row = (lab, f, note = '') => `<tr><td>${lab}</td>${M_.map((m, i) => i === 2 && note === 'rel' ? '<td class="text-muted">—</td>' : f(m)).join('')}</tr>`;
+  const btn = (i, [lab, Lp]) => Lp > n
+    ? `<button class="nav-btn" disabled style="font-size:.72rem;padding:.3rem .7rem;opacity:.45" title="Needs ${Lp} completed months; ${n} so far">${lab} (n/a)</button>`
+    : `<button class="nav-btn${i === LIQ_PERIOD ? ' active' : ''}" style="font-size:.72rem;padding:.3rem .7rem" onclick="LIQ_PERIOD=${i};renderLiquid()">${lab}</button>`;
+  const head = `<thead><tr><th>Metric</th>${series.map(([nm], i) => `<th${i ? '' : ' style="color:var(--cyan)"'}>${nm}</th>`).join('')}</tr></thead>`;
+
+  // calendar and financial years
+  const yr = m => m.slice(0, 4), fy = m => { const y = +m.slice(0, 4), mo = +m.slice(5, 7); return `FY${String((mo >= 4 ? y + 1 : y) % 100).padStart(2, '0')}`; };
+  const yearTable = (key, title) => {
+    const ks = [...new Set(ms.map(key))].reverse();
+    return `<h4 style="margin:1.2rem 0 .4rem">${title}</h4><div style="overflow-x:auto"><table class="data-table"><thead><tr><th>${title.split(' ')[0]}</th>${
+      series.map(([nm], i) => `<th${i ? '' : ' style="color:var(--cyan)"'}>${nm}</th>`).join('')}<th>≥ ₹${L5.min_turnover_cr} Cr vs Nifty 500</th></tr></thead><tbody>${
+      ks.map(k => { const idx = ms.map((m, i) => key(m) === k ? i : -1).filter(i => i >= 0);
+        const t = series.map(([, xs]) => idx.reduce((g, i) => g * (1 + xs[i]), 1) - 1);
+        return `<tr><td>${k}${idx.length < 12 ? ` <span class="text-muted" style="font-size:.7rem">(${idx.length} mo)</span>` : ''}</td>${t.map((v, i) =>
+          `<td class="mono ${tone(v)}"${i ? '' : ' style="font-weight:600"'}>${spct(v)}</td>`).join('')}<td class="mono ${tone(t[0] - t[2])}" style="font-weight:600">${spct(t[0] - t[2])}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
+  };
+
+  // current book with daily turnover
+  const book = L5.book, eq = book.filter(b => b.tier !== 'Bullion'), ew = eq.reduce((a, b) => a + b.weight, 0);
+  const wtv = eq.reduce((a, b) => a + b.weight * b.tv60, 0) / ew;
+  const days = (b, aum) => aum * b.weight / (0.10 * b.tv60);
+  const cr = v => v == null ? '—' : v >= 100 ? v.toFixed(0) : v.toFixed(1);
+  const bookRows = book.map((b, i) => `<tr><td class="text-muted">${i + 1}</td><td><b>${b.symbol}</b>${b.tier === 'Bullion' ? '' : capTag(b.symbol)}</td>
+      <td class="mono">${pct(b.weight)}</td><td>${b.action}</td>
+      <td class="mono" style="font-weight:600;color:${b.tv60 < L5.min_turnover_cr ? 'var(--rose)' : 'var(--cyan)'}">₹${cr(b.tv60)} Cr</td>
+      <td class="mono">₹${cr(b.tv20)} Cr</td><td class="mono">₹${cr(b.tv_min60)} Cr</td>
+      ${[10, 100, 500].map(a => { const d = days(b, a); return `<td class="mono ${d > 5 ? 'text-rose' : d > 1 ? '' : 'text-emerald'}">${d < 0.05 ? '<0.1' : d.toFixed(1)}</td>`; }).join('')}</tr>`).join('');
+
+  el.innerHTML = `
+    <div style="font-size:.82rem;line-height:1.55;margin:.2rem 0 .9rem">
+      <b>What is different?</b> Same MAQS model, same gold 10% + silver 10% overlay, same weighting — but at every month-end a stock can
+      only be picked if its <b>median daily turnover (price × shares traded on NSE) over the previous ${L5.lookback_sessions} sessions was at least
+      ₹${L5.min_turnover_cr} Cr</b>. Uses only data available on that date (no look-ahead). Makes the book easier to trade with larger money.
+    </div>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:0 0 .6rem">${periods.map((p, i) => btn(i, p)).join('')}</div>
+    <div class="text-muted" style="font-size:.75rem;margin-bottom:.5rem">${L} completed months, ${fmtMonth(ms[n - L])} – ${fmtMonth(ms[n - 1])} · beta, capture and information ratio are measured against Nifty 500</div>
+    <div style="overflow-x:auto"><table class="data-table">${head}<tbody>
+      ${row('Total return', m => S(m.total_return))}${row('CAGR', m => S(m.cagr))}${row('Volatility', m => Pc(m.vol))}
+      ${row('Sharpe', m => N(m.sharpe))}${row('Sortino', m => N(m.sortino))}${row('Max drawdown', m => S(m.max_dd))}${row('Calmar', m => N(m.calmar))}
+      ${row('Best month', m => S(m.best_month))}${row('Worst month', m => S(m.worst_month))}${row('Positive months', m => `<td class="mono">${m.pos}/${L}</td>`)}
+      ${row('Beta vs Nifty 500', m => N(m.beta), 'rel')}${row('Information ratio', m => N(m.info_ratio), 'rel')}
+      ${row('Upside capture', m => Pc(m.cap.up), 'rel')}${row('Downside capture', m => Pc(m.cap.down), 'rel')}${row('Capture ratio', m => N(m.cap.ratio), 'rel')}
+    </tbody></table></div>
+    ${yearTable(yr, 'Calendar year returns')}
+    ${yearTable(fy, 'Financial year (Apr–Mar) returns')}
+    <h4 style="margin:1.4rem 0 .4rem">Current book — signal ${fmtMonth(L5.signal)}, traded ${fmtMonth(L5.trade)} · ${book.length} holdings</h4>
+    <div class="text-muted" style="font-size:.75rem;margin-bottom:.5rem">Daily turnover = NSE close × volume, ₹ crore, to ${L5.book[0].tv_asof} ·
+      weighted typical turnover of the stocks ₹${wtv.toFixed(0)} Cr/day · "days to trade" assumes we take at most 10% of a normal day</div>
+    <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>#</th><th>Symbol</th><th>Weight</th><th>Action</th>
+      <th title="Median of the last 60 sessions">Daily turnover (60d median)</th><th>20d median</th><th>Lowest day (60d)</th>
+      <th>Days to trade @ ₹10 Cr</th><th>@ ₹100 Cr</th><th>@ ₹500 Cr</th></tr></thead><tbody>${bookRows}</tbody></table></div>`;
 }
 
 /* ══════════════════════════════════════════════
