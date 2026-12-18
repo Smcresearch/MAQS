@@ -1002,10 +1002,19 @@ function renderHeatmapTab() {
 function renderHeatmap(variant) {
   const grid = {};
   const rets = portRets(state.universe, variant);
+  const fy = HM_BASIS === 'fy';
+  // Calendar year: Jan..Dec. Financial year (India): Apr..Mar, labelled by the year it ends (FY27 = Apr-26..Mar-27).
+  const yearOf = m => { const y = +m.slice(0, 4), mo = +m.slice(5, 7); return fy ? `FY${String((mo >= 4 ? y + 1 : y) % 100).padStart(2, '0')}` : String(y); };
+  const colOf = m => fy ? (+m.slice(5, 7) + 8) % 12 : +m.slice(5, 7) - 1;
+  const monthAt = (yr, ci) => {
+    if (!fy) return `${yr}-${String(ci + 1).padStart(2, '0')}`;
+    const end = 2000 + +yr.slice(2), mo = (ci + 3) % 12 + 1;
+    return `${mo >= 4 ? end - 1 : end}-${String(mo).padStart(2, '0')}`;
+  };
   months().forEach((m, i) => {
-    const yr = m.slice(0, 4), mo = +m.slice(5, 7) - 1;
+    const yr = yearOf(m);
     if (!grid[yr]) grid[yr] = new Array(12).fill(null);
-    grid[yr][mo] = +(rets[i] * 100).toFixed(2);
+    grid[yr][colOf(m)] = +(rets[i] * 100).toFixed(2);
   });
 
   // The live month gets its own cell — shown, but kept out of the year total
@@ -1013,17 +1022,17 @@ function renderHeatmap(variant) {
   const lr = liveRow(state.universe, variant);
   const liveM = lr ? M.live.month : null;
   const liveVal = lr ? +(lr.port_ret * 100).toFixed(2) : null;
-  if (liveM && !grid[liveM.slice(0, 4)]) grid[liveM.slice(0, 4)] = new Array(12).fill(null);
+  if (liveM && !grid[yearOf(liveM)]) grid[yearOf(liveM)] = new Array(12).fill(null);
 
-  const years = Object.keys(grid).sort((a, b) => +b - +a);
+  const years = Object.keys(grid).sort((a, b) => +b.replace('FY', '') - +a.replace('FY', ''));
   let html = '<div class="heatmap-wrap"><div class="heatmap-grid">';
-  html += '<div class="hm-head">Year</div>' + MON.map(m => `<div class="hm-head">${m}</div>`).join('')
+  html += '<div class="hm-head">Year</div>' + (fy ? [...MON.slice(3), ...MON.slice(0, 3)] : MON).map(m => `<div class="hm-head">${m}</div>`).join('')
         + '<div class="hm-head">Total</div>';
 
   years.forEach(yr => {
     html += `<div class="hm-year">${yr}</div>`;
     grid[yr].forEach((val, mi) => {
-      const monthStr = `${yr}-${String(mi + 1).padStart(2, '0')}`;
+      const monthStr = monthAt(yr, mi);
       if (monthStr === liveM) {
         html += `<div class="hm-cell" style="background:rgba(56,189,248,0.18);color:#38bdf8;font-weight:700;
           outline:1px dashed rgba(56,189,248,.5);outline-offset:-2px"
@@ -1043,7 +1052,7 @@ function renderHeatmap(variant) {
       const total = +((got.reduce((a, v) => a * (1 + v / 100), 1) - 1) * 100).toFixed(2);
       const bg = heatColor(total);
       const fg = Math.abs(total) > 4 ? '#fff' : 'rgba(255,255,255,0.75)';
-      const liveNote = (liveM && liveM.slice(0, 4) === yr)
+      const liveNote = (liveM && yearOf(liveM) === yr)
         ? ` — excludes the live ${fmtMonth(liveM)} cell` : '';
       html += `<div class="hm-cell hm-total" style="background:${bg};color:${fg}"
         title="${yr} compounded over the ${got.length} completed month(s) inside the window: ${total}%${liveNote}">${total > 0 ? '+' : ''}${total}</div>`;
@@ -1053,7 +1062,32 @@ function renderHeatmap(variant) {
   });
 
   html += '</div></div>';
-  document.getElementById('heatmap-container').innerHTML = html;
+  const btn = (k, lab) => `<button class="nav-btn${HM_BASIS === k ? ' active' : ''}" style="font-size:.72rem;padding:.3rem .7rem"
+    onclick="HM_BASIS='${k}';renderHeatmap(SLEEVE)">${lab}</button>`;
+  const bar = `<div style="display:flex;gap:.4rem;align-items:center;margin:0 0 .7rem">
+    ${btn('cal', 'Calendar year (Jan–Dec)')}${btn('fy', 'Financial year (Apr–Mar)')}</div>`;
+  document.getElementById('heatmap-container').innerHTML = bar + html + heatYearTable(years, yearOf, rets);
+}
+
+/* Year totals under the heatmap: MAQS vs every benchmark, compounded over the completed months of each calendar
+   or financial year (live month left out, as in the heatmap's Total column). */
+let HM_BASIS = 'cal';
+function heatYearTable(years, yearOf, rets) {
+  const ms = months(), r = run();
+  const series = [['MAQS', rets], ['Nifty 500', benchRets()], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
+  const tot = (xs, yr) => { const v = ms.map((m, i) => yearOf(m) === yr ? xs[i] : null).filter(x => x != null);
+                            return v.length ? { r: v.reduce((g, x) => g * (1 + x), 1) - 1, n: v.length } : null; };
+  const cell = (v, b) => `<td class="mono ${tone(v)}"${b ? ' style="font-weight:600"' : ''}>${spct(v)}</td>`;
+  const rows = years.map(yr => {
+    const t = series.map(([, xs]) => tot(xs, yr)); if (!t[0]) return '';
+    const lab = HM_BASIS === 'fy' ? `${yr} <span class="text-muted" style="font-size:.7rem">Apr-${+yr.slice(2) - 1}–Mar-${yr.slice(2)}</span>` : yr;
+    return `<tr><td>${lab}${t[0].n < 12 ? ` <span class="text-muted" style="font-size:.7rem">(${t[0].n} mo)</span>` : ''}</td>${
+      t.map((x, i) => cell(x?.r, !i)).join('')}${cell(t[0].r - t[1].r, true)}</tr>`;
+  }).join('');
+  return `<h4 style="margin:1.2rem 0 .4rem">${HM_BASIS === 'fy' ? 'Financial-year' : 'Calendar-year'} returns vs benchmarks</h4>
+    <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>${HM_BASIS === 'fy' ? 'Financial year' : 'Year'}</th>${
+      series.map(([n]) => `<th>${n}</th>`).join('')}<th>MAQS vs Nifty 500</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="text-muted" style="font-size:.72rem;margin-top:.4rem">Completed months only, compounded; a year with fewer than 12 months shows its month count.</div>`;
 }
 
 function heatColor(val) {
