@@ -27,6 +27,10 @@ const PORTFOLIOS = [
   { key: 'T759L', label: 'Liquid ≥ ₹5 Cr',  short: 'MAQS Liquid' },
 ].filter(p => M.runs[`${p.key}_goldsilver`]);
 const pname = () => (PORTFOLIOS.find(p => p.key === state.universe) || PORTFOLIOS[0]).short;
+/* The OTHER portfolio(s), model returns, so comparison tables show MAQS and MAQS Liquid side by side
+   without switching. Same completed months (build_multiasset.py checks it). */
+const otherPorts = () => PORTFOLIOS.filter(p => p.key !== state.universe)
+  .map(p => [p.short, mon(p.key, SLEEVE).map(x => x.port_ret)]);
 
 let state = {
   universe: UNIVERSE,
@@ -887,7 +891,8 @@ function dailyRows(yrs, keys, span) {
 /* Plain-language header for the Rolling card: what a rolling window is, how to read the tables, and the
    win counts (month-end windows, and every-trading-day windows when rolling_daily.js is loaded). */
 function rollingIntro(rows, names) {
-  const yes = (k, n) => `<td class="mono ${k === n ? 'text-emerald' : ''}" style="font-weight:600">${k ?? '—'} / ${n}</td>`;
+  const yes = (k, n) => k == null ? '<td class="text-muted">—</td>'
+    : `<td class="mono ${k === n ? 'text-emerald' : ''}" style="font-weight:600">${k} / ${n}</td>`;
   return `
     <div style="font-size:.82rem;line-height:1.55;margin:.5rem 0 .8rem">
       <b>What is a rolling return?</b> Imagine a different investor starting on every day (or every month-end) and
@@ -921,7 +926,7 @@ function renderRolling() {
   const ms = rows.map(r => r.trade_month);
   const mas = maList();
   const r = run();
-  const series = [[pname(), rows.map(x => x.port_ret)], [r.bench_name, rows.map(x => x.bench_ret)],
+  const series = [[pname(), rows.map(x => x.port_ret)], ...otherPorts(), [r.bench_name, rows.map(x => x.bench_ret)],
                   ...mas.map(k => [maName(k), maRets(k)])];
   const win = (xs, a, b, L) => Math.pow(xs.slice(a, b).reduce((g, v) => g * (1 + v), 1), 12 / L) - 1;
   const lastDay = m => { const d = new Date(mEnd(m)); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
@@ -987,7 +992,7 @@ function renderCapture() {
   const card = document.getElementById('capture-card');
   if (!card) return;
   const rows = mon(), r = run(), n = rows.length;
-  const p = rows.map(x => x.port_ret);
+  const p = rows.map(x => x.port_ret), ports = PORTFOLIOS.length;
   const benches = [[r.bench_name, rows.map(x => x.bench_ret)], ...maList().map(k => [maName(k), maRets(k)])];
   const periods = [['1 Year', 12], ['3 Years', 36], ['Since inception', n]].filter(([, L]) => L <= n);
   const c = v => v == null ? '<td>—</td>' : `<td class="mono">${(v * 100).toFixed(1)}%</td>`;
@@ -999,12 +1004,13 @@ function renderCapture() {
       <thead><tr><th>Period</th>${benches.map(([nm]) =>
         `<th colspan="3" style="text-align:center">vs ${short(nm)}</th>`).join('')}</tr>
       <tr><th></th>${benches.map(() => '<th>Upside</th><th>Downside</th><th>Ratio</th>').join('')}</tr></thead>
-      <tbody>${periods.map(([lab, L]) => `<tr><td>${lab} <span class="text-muted" style="font-size:.7rem">${L} mo</span></td>${
+      <tbody>${[[pname(), p], ...otherPorts()].map(([pn, pr], pi) => periods.map(([lab, L]) => `<tr${pi ? ' style="opacity:.8"' : ''}><td>${
+        ports > 1 ? `<b>${pn}</b> · ` : ''}${lab} <span class="text-muted" style="font-size:.7rem">${L} mo</span></td>${
         benches.map(([, b]) => {
-          const x = captureOf(p.slice(n - L), b.slice(n - L));
+          const x = captureOf(pr.slice(n - L), b.slice(n - L));
           return c(x.up).replace('<td', `<td title="${x.nUp} up months"`) + c(x.down).replace('<td', `<td title="${x.nDown} down months"`)
             + `<td class="mono" style="font-weight:600">${x.ratio == null ? '—' : x.ratio.toFixed(2)}</td>`;
-        }).join('')}</tr>`).join('')}
+        }).join('')}</tr>`).join('')).join('')}
       </tbody></table></div>
     <div class="text-muted" style="font-size:.72rem;margin-top:.5rem">Few down months make the 1-year ratio jump (a downside near 0% sends it very high); the since-inception figures are the steadier read. Hover a cell for the month count.</div>`;
 }
@@ -1100,15 +1106,16 @@ function renderHeatmap(variant) {
 let HM_BASIS = 'cal';
 function heatYearTable(years, yearOf, rets) {
   const ms = months(), r = run();
-  const series = [[pname(), rets], ['Nifty 500', benchRets()], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
+  const series = [[pname(), rets], ...otherPorts(), ['Nifty 500', benchRets()], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
   const tot = (xs, yr) => { const v = ms.map((m, i) => yearOf(m) === yr ? xs[i] : null).filter(x => x != null);
                             return v.length ? { r: v.reduce((g, x) => g * (1 + x), 1) - 1, n: v.length } : null; };
+  const iN = series.findIndex(([nm]) => nm === 'Nifty 500');
   const cell = (v, b) => `<td class="mono ${tone(v)}"${b ? ' style="font-weight:600"' : ''}>${spct(v)}</td>`;
   const rows = years.map(yr => {
     const t = series.map(([, xs]) => tot(xs, yr)); if (!t[0]) return '';
     const lab = HM_BASIS === 'fy' ? `${yr} <span class="text-muted" style="font-size:.7rem">Apr-${+yr.slice(2) - 1}–Mar-${yr.slice(2)}</span>` : yr;
     return `<tr><td>${lab}${t[0].n < 12 ? ` <span class="text-muted" style="font-size:.7rem">(${t[0].n} mo)</span>` : ''}</td>${
-      t.map((x, i) => cell(x?.r, !i)).join('')}${cell(t[0].r - t[1].r, true)}</tr>`;
+      t.map((x, i) => cell(x?.r, !i)).join('')}${cell(t[0].r - t[iN].r, true)}</tr>`;
   }).join('');
   return `<h4 style="margin:1.2rem 0 .4rem">${HM_BASIS === 'fy' ? 'Financial-year' : 'Calendar-year'} returns vs benchmarks</h4>
     <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>${HM_BASIS === 'fy' ? 'Financial year' : 'Year'}</th>${
@@ -1635,7 +1642,8 @@ function renderPeriodRatios() {
   if (!el) return;
   const rows = mon(), n = rows.length, r = run();
   const P = rows.map(x => x.port_ret), RF = rows.map(x => x.rf);
-  const series = [[pname(), P], ['Nifty 500', rows.map(x => x.bench_ret)],
+  const nP = 1 + otherPorts().length;   // portfolio columns first, then benchmarks
+  const series = [[pname(), P], ...otherPorts(), ['Nifty 500', rows.map(x => x.bench_ret)],
                   ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
   const periods = [['1 Year', 12], ['3 Years', 36], ['5 Years', 60], ['Since inception', n]];
   if (RATIO_PERIOD >= periods.length || periods[RATIO_PERIOD][1] > n) RATIO_PERIOD = 0;
@@ -1645,7 +1653,7 @@ function renderPeriodRatios() {
     const x = sl(xs), m = computeMetrics(x, x, rf), ex = x.map((v, i) => v - rf[i] / 12);
     return { ...m, dd: Math.sqrt(mean(ex.map(v => Math.min(v, 0) ** 2))) * Math.sqrt(12), pos: x.filter(v => v > 0).length };
   });
-  const rel = series.slice(1).map(([, xs]) => {
+  const rel = series.slice(nP).map(([, xs]) => {
     const b = sl(xs), x = sl(P), m = computeMetrics(x, b, rf), c = captureOf(x, b);
     const ra = mean(x.map((v, i) => v - rf[i] / 12)) * 12, rb = mean(b.map((v, i) => v - rf[i] / 12)) * 12;
     return { ...m, r2: m.corr_bench ** 2, jensen: ra - m.beta * rb, treynor: ra / m.beta, cap: c,
@@ -1653,7 +1661,7 @@ function renderPeriodRatios() {
   });
   const N = v => `<td class="mono">${num(v)}</td>`, Pc = v => `<td class="mono">${pct(v)}</td>`, S = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`;
   const ownRow = (lab, f, note = '') => `<tr><td>${lab}</td>${own.map((m, i) => f(m, i)).join('')}<td class="text-muted" style="font-size:.68rem">${note}</td></tr>`;
-  const relRow = (lab, f, note = '') => `<tr><td>${lab}</td><td class="text-muted">—</td>${rel.map(f).join('')}<td class="text-muted" style="font-size:.68rem">${note}</td></tr>`;
+  const relRow = (lab, f, note = '') => `<tr><td>${lab}</td>${'<td class="text-muted">—</td>'.repeat(nP)}${rel.map(f).join('')}<td class="text-muted" style="font-size:.68rem">${note}</td></tr>`;
   const sec = t => `<tr><td colspan="${series.length + 2}" style="font-weight:700;padding-top:.8rem">${t}</td></tr>`;
   const btn = (i, [lab, Lp]) => Lp > n
     ? `<button class="nav-btn" disabled style="font-size:.72rem;padding:.3rem .7rem;opacity:.45" title="Needs ${Lp} completed months; ${n} so far">${lab} (n/a)</button>`
