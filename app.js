@@ -867,7 +867,7 @@ function renderPeriods() {
    MAQS rebuilt day by day from each month's book, pinned to the published month-ends; benchmarks from daily
    closes). Skipped quietly if the file is absent. keys = ROLLING_DAILY series names in this table's column order. */
 function dailyRows(yrs, keys, span) {
-  const w = state.universe === 'T759' && typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY.windows[`${yrs}Y`];
+  const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${yrs}Y`];
   if (!w) return '';
   const fmtD = d => { const [y, m, dd] = d.split('-'); return `${+dd} ${MON[+m - 1]} ${y}`; };
   const cell = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`;
@@ -879,7 +879,7 @@ function dailyRows(yrs, keys, span) {
         <tr><td colspan="${span}" style="height:.4rem;border:none"></td></tr>
         <tr><td colspan="${span}" class="text-muted" style="font-size:.75rem">Every trading day: ${w.days} overlapping windows, ending ${fmtD(w.first)} … ${fmtD(w.last)}</td></tr>
         ${st('Average', x => x.avg)}${st('Worst', x => x.min)}${st('Best', x => x.max)}
-        <tr><td class="text-muted">MAQS beat it</td><td></td>${keys.slice(1).map(k =>
+        <tr><td class="text-muted">${pname()} beat it</td><td></td>${keys.slice(1).map(k =>
           `<td></td><td class="mono" style="font-weight:600">${w.beat[k] ?? '—'}/${w.days} days</td>`).join('')}</tr>
         <tr><td class="text-muted">Smallest lead</td><td></td>${keys.slice(1).map(k =>
           `<td></td><td class="mono ${tone(w.lead_min[k])}">${spct(w.lead_min[k])}</td>`).join('')}</tr>`;
@@ -893,13 +893,13 @@ function rollingIntro(rows, names) {
   return `
     <div style="font-size:.82rem;line-height:1.55;margin:.5rem 0 .8rem">
       <b>What is a rolling return?</b> Imagine a different investor starting on every day (or every month-end) and
-      holding MAQS for exactly 1 year, or exactly 3 years. Each one gets their own result. We check <b>every possible
+      holding ${pname()} for exactly 1 year, or exactly 3 years. Each one gets their own result. We check <b>every possible
       start date</b>, not just one lucky calendar year, and compare each investor's return with what the same money
       would have made in each benchmark over the <b>same dates</b>.
     </div>
-    <h4 style="margin:.4rem 0">How often MAQS won</h4>
+    <h4 style="margin:.4rem 0">How often ${pname()} won</h4>
     <div style="overflow-x:auto"><table class="data-table">
-      <thead><tr><th>Holding period</th><th>Start dates checked</th><th>MAQS made money</th><th>MAQS worst result</th>
+      <thead><tr><th>Holding period</th><th>Start dates checked</th><th>${pname()} made money</th><th>${pname()} worst result</th>
         ${names.map(n => `<th>Beat ${n}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(x => `<tr><td>${x.name}</td><td>${x.n} ${x.unit}</td>${yes(x.pos, x.n)}
         <td class="mono ${tone(x.worst)}">${spct(x.worst)}${x.name !== '1 Year' ? ' p.a.' : ''}</td>${x.beat.map(k => yes(k, x.n)).join('')}</tr>`).join('')}
@@ -909,9 +909,9 @@ function rollingIntro(rows, names) {
       <b>Average</b> = what a typical investor got ·
       <b>Worst</b> = the unluckiest start date ·
       <b>Best</b> = the luckiest start date ·
-      <b>vs</b> = MAQS minus that benchmark over the same dates (green = MAQS ahead) ·
-      <b>MAQS beat it</b> = on how many start dates MAQS finished higher ·
-      <b>Smallest lead</b> = the closest the benchmark came (negative = MAQS lost on that date) ·
+      <b>vs</b> = ${pname()} minus that benchmark over the same dates (green = ${pname()} ahead) ·
+      <b>${pname()} beat it</b> = on how many start dates ${pname()} finished higher ·
+      <b>Smallest lead</b> = the closest the benchmark came (negative = ${pname()} lost on that date) ·
       3-year figures are per year (p.a.).
     </div>`;
 }
@@ -948,8 +948,8 @@ function renderRolling() {
     const stat = (lab, f) => `<tr><td class="text-muted">${lab}</td>${cell(f(all[0]))}${all.slice(1).map(xs => cell(f(xs)) + '<td></td>').join('')}</tr>`;
     win_sum.push({ name, n: all[0].length, unit: 'month-ends', pos: all[0].filter(v => v > 0).length, worst: Math.min(...all[0]),
                    beat: all.slice(1).map((_, i) => beat(i + 1)) });
-    const w = state.universe === 'T759' && typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY.windows[`${L / 12}Y`];
-    if (w) win_sum.push({ name, n: w.days, unit: 'trading days', pos: w.stats.MAQS.pos, worst: w.stats.MAQS.min,
+    const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${L / 12}Y`];
+    if (w) win_sum.push({ name, n: w.days, unit: 'trading days', pos: w.stats[pname()].pos, worst: w.stats[pname()].min,
                           beat: series.slice(1).map(([nm]) => w.beat[nm === r.bench_name ? 'Nifty 500' : nm]) });
     html += `
       <h4 style="margin:1rem 0 .4rem">${name}${L > 12 ? ' <span class="text-muted" style="font-size:.75rem">(annualised, % p.a.)</span>' : ''}</h4>
@@ -958,7 +958,7 @@ function renderRolling() {
         <tr><td colspan="${2 * series.length}" style="height:.4rem;border:none"></td></tr>
         <tr><td colspan="${2 * series.length}" class="text-muted" style="font-size:.75rem">Every month-end: ${all[0].length} overlapping ${L}-month windows, ending ${fmtMonth(ms[L - 1])} … ${fmtMonth(ms[n - 1])}</td></tr>
         ${stat('Average', avg)}${stat('Worst', xs => Math.min(...xs))}${stat('Best', xs => Math.max(...xs))}
-        <tr><td class="text-muted">MAQS beat it</td><td></td>${all.slice(1).map((_, i) =>
+        <tr><td class="text-muted">${pname()} beat it</td><td></td>${all.slice(1).map((_, i) =>
           `<td></td><td class="mono" style="font-weight:600">${beat(i + 1)}/${all[0].length} months</td>`).join('')}</tr>
         ${dailyRows(L / 12, series.map(([nm]) => nm === r.bench_name ? 'Nifty 500' : nm), 2 * series.length)}
       </tbody></table></div>`;
