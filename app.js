@@ -1592,9 +1592,80 @@ function renderMetrics() {
         <td class="text-muted" style="font-size:.68rem">${note}</td>
       </tr>`).join('')}</tbody>`;
 
+  renderPeriodRatios();
+
   // The cross-universe table is gone: MAQS reports one universe, so a table
   // whose rows were Nifty 50 / Nifty 500 / All Indices / High Quality had
   // nothing left to compare.
+}
+
+/* Ratios by period (1Y / 3Y / 5Y / since inception) for MAQS and each benchmark, plus MAQS-vs-benchmark ratios.
+   Model book, completed months, actual monthly risk-free. Same formulas as computeMetrics; adds downside deviation
+   of excess returns (the Sortino denominator), Jensen alpha, Treynor, R², capture and months beaten.
+   Mirrors Host_portfolio/scratch/maqs_metrics_periods.py. */
+let RATIO_PERIOD = 0;
+function renderPeriodRatios() {
+  const el = document.getElementById('ratiosContainer');
+  if (!el) return;
+  const rows = mon(), n = rows.length, r = run();
+  const P = rows.map(x => x.port_ret), RF = rows.map(x => x.rf);
+  const series = [['MAQS', P], ['Nifty 500', rows.map(x => x.bench_ret)],
+                  ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
+  const periods = [['1 Year', 12], ['3 Years', 36], ['5 Years', 60], ['Since inception', n]];
+  if (RATIO_PERIOD >= periods.length || periods[RATIO_PERIOD][1] > n) RATIO_PERIOD = 0;
+  const L = periods[RATIO_PERIOD][1], sl = a => a.slice(n - L);
+  const rf = sl(RF), mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const own = series.map(([, xs]) => {
+    const x = sl(xs), m = computeMetrics(x, x, rf), ex = x.map((v, i) => v - rf[i] / 12);
+    return { ...m, dd: Math.sqrt(mean(ex.map(v => Math.min(v, 0) ** 2))) * Math.sqrt(12), pos: x.filter(v => v > 0).length };
+  });
+  const rel = series.slice(1).map(([, xs]) => {
+    const b = sl(xs), x = sl(P), m = computeMetrics(x, b, rf), c = captureOf(x, b);
+    const ra = mean(x.map((v, i) => v - rf[i] / 12)) * 12, rb = mean(b.map((v, i) => v - rf[i] / 12)) * 12;
+    return { ...m, r2: m.corr_bench ** 2, jensen: ra - m.beta * rb, treynor: ra / m.beta, cap: c,
+             beat: x.filter((v, i) => v > b[i]).length };
+  });
+  const N = v => `<td class="mono">${num(v)}</td>`, Pc = v => `<td class="mono">${pct(v)}</td>`, S = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`;
+  const ownRow = (lab, f, note = '') => `<tr><td>${lab}</td>${own.map((m, i) => f(m, i)).join('')}<td class="text-muted" style="font-size:.68rem">${note}</td></tr>`;
+  const relRow = (lab, f, note = '') => `<tr><td>${lab}</td><td class="text-muted">—</td>${rel.map(f).join('')}<td class="text-muted" style="font-size:.68rem">${note}</td></tr>`;
+  const sec = t => `<tr><td colspan="${series.length + 2}" style="font-weight:700;padding-top:.8rem">${t}</td></tr>`;
+  const btn = (i, [lab, Lp]) => Lp > n
+    ? `<button class="nav-btn" disabled style="font-size:.72rem;padding:.3rem .7rem;opacity:.45" title="Needs ${Lp} completed months; ${n} so far">${lab} (n/a)</button>`
+    : `<button class="nav-btn${i === RATIO_PERIOD ? ' active' : ''}" style="font-size:.72rem;padding:.3rem .7rem" onclick="RATIO_PERIOD=${i};renderPeriodRatios()">${lab}</button>`;
+  el.innerHTML = `
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:0 0 .6rem">${periods.map((p, i) => btn(i, p)).join('')}</div>
+    <div class="text-muted" style="font-size:.75rem;margin-bottom:.5rem">${L} completed months, ${fmtMonth(rows[n - L].trade_month)} – ${fmtMonth(rows[n - 1].trade_month)} · risk-free ${pct(mean(rf), 2)} avg</div>
+    <div style="overflow-x:auto"><table class="data-table">
+      <thead><tr><th>Metric</th>${series.map(([nm], i) => `<th${i ? '' : ' style="color:var(--cyan)"'}>${nm}</th>`).join('')}<th>Meaning</th></tr></thead>
+      <tbody>
+        ${sec('Return & risk')}
+        ${ownRow('Total return', m => S(m.total_return))}
+        ${ownRow('CAGR', m => S(m.cagr), 'Average growth per year')}
+        ${ownRow('Volatility', m => Pc(m.vol), 'How much returns swing (annualised)')}
+        ${ownRow('Downside deviation', m => Pc(m.dd), 'Losing-side swings only')}
+        ${ownRow('Sharpe', m => N(m.sharpe), 'Return above risk-free per unit of risk; >1 good')}
+        ${ownRow('Sortino', m => N(m.sortino), 'Like Sharpe, counts only losing swings')}
+        ${ownRow('Max drawdown', m => S(m.max_dd), 'Worst peak-to-low fall (month-ends)')}
+        ${ownRow('Calmar', m => N(m.calmar), 'CAGR ÷ |max drawdown|')}
+        ${ownRow('Best month', m => S(m.best_month))}
+        ${ownRow('Worst month', m => S(m.worst_month))}
+        ${ownRow('Positive months', m => `<td class="mono">${m.pos}/${L}</td>`)}
+        ${ownRow('VaR 95% (monthly)', m => S(m.var95), 'Loss exceeded in 1 month out of 20')}
+        ${ownRow('CVaR 95% (monthly)', m => S(m.cvar95), 'Average loss in those worst months')}
+        ${sec('MAQS measured against each benchmark')}
+        ${relRow('Beta', m => N(m.beta), 'MAQS move when the benchmark moves 1%')}
+        ${relRow('Correlation', m => N(m.corr_bench), 'How closely MAQS follows it')}
+        ${relRow('R²', m => N(m.r2), 'Share of MAQS moves explained by it')}
+        ${relRow('Jensen alpha', m => S(m.jensen), 'Extra return after allowing for beta (p.a.)')}
+        ${relRow('Excess CAGR', m => S(m.alpha_ann), 'MAQS CAGR less its CAGR')}
+        ${relRow('Tracking error', m => Pc(m.tracking_error), 'How far MAQS strays from it')}
+        ${relRow('Information ratio', m => N(m.info_ratio), 'Extra return ÷ tracking error; >1 excellent')}
+        ${relRow('Treynor', m => N(m.treynor), 'Return above risk-free per unit of beta')}
+        ${relRow('Upside capture', m => Pc(m.cap.up), 'Share of its up-months gain; >100% good')}
+        ${relRow('Downside capture', m => Pc(m.cap.down), 'Share of its down-months loss; <100% good')}
+        ${relRow('Capture ratio', m => N(m.cap.ratio), 'Upside ÷ downside; >1 good')}
+        ${relRow('Months MAQS beat it', m => `<td class="mono">${m.beat}/${L}</td>`)}
+      </tbody></table></div>`;
 }
 
 /* ══════════════════════════════════════════════
