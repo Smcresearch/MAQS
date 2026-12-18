@@ -1630,7 +1630,7 @@ function renderMetrics() {
 }
 
 /* Ratios by period for the selected portfolio: one table, every ratio a row, the periods side by side as columns
-   (1Y · 2Y · 3Y · 5Y · since inception), so "1-year beta vs 3-year beta" reads across a row. The second block
+   (1Y · 2Y · 3Y · since inception), so "1-year beta vs 3-year beta" reads across a row. The second block
    measures the portfolio against one benchmark, picked by the buttons. Model book, completed months, actual monthly
    risk-free. Same formulas as computeMetrics, plus downside deviation of excess returns (the Sortino denominator),
    Jensen alpha, Treynor, R², capture and months beaten. */
@@ -1643,7 +1643,7 @@ function renderPeriodRatios() {
   const benches = [['Nifty 500', rows.map(x => x.bench_ret)], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
   if (RATIO_BENCH >= benches.length) RATIO_BENCH = 0;
   const [bName, B] = benches[RATIO_BENCH];
-  const periods = [['1 Year', 12], ['2 Years', 24], ['3 Years', 36], ['5 Years', 60], ['Since inception', n]];
+  const periods = [['1 Year', 12], ['2 Years', 24], ['3 Years', 36], ['Since inception', n]];
   const cols = periods.map(([lab, L]) => {
     if (L > n) return { lab, L, na: true };
     const sl = a => a.slice(n - L), x = sl(P), b = sl(B), rf = sl(RF);
