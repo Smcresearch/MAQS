@@ -858,6 +858,36 @@ function dailyRows(yrs, keys, span) {
           `<td></td><td class="mono ${tone(w.lead_min[k])}">${spct(w.lead_min[k])}</td>`).join('')}</tr>`;
 }
 
+/* Plain-language header for the Rolling card: what a rolling window is, how to read the tables, and the
+   win counts (month-end windows, and every-trading-day windows when rolling_daily.js is loaded). */
+function rollingIntro(rows, names) {
+  const yes = (k, n) => `<td class="mono ${k === n ? 'text-emerald' : ''}" style="font-weight:600">${k ?? '—'} / ${n}</td>`;
+  return `
+    <div style="font-size:.82rem;line-height:1.55;margin:.5rem 0 .8rem">
+      <b>What is a rolling return?</b> Imagine a different investor starting on every day (or every month-end) and
+      holding MAQS for exactly 1 year, or exactly 3 years. Each one gets their own result. We check <b>every possible
+      start date</b>, not just one lucky calendar year, and compare each investor's return with what the same money
+      would have made in each benchmark over the <b>same dates</b>.
+    </div>
+    <h4 style="margin:.4rem 0">How often MAQS won</h4>
+    <div style="overflow-x:auto"><table class="data-table">
+      <thead><tr><th>Holding period</th><th>Start dates checked</th><th>MAQS made money</th><th>MAQS worst result</th>
+        ${names.map(n => `<th>Beat ${n}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(x => `<tr><td>${x.name}</td><td>${x.n} ${x.unit}</td>${yes(x.pos, x.n)}
+        <td class="mono ${tone(x.worst)}">${spct(x.worst)}${x.name !== '1 Year' ? ' p.a.' : ''}</td>${x.beat.map(k => yes(k, x.n)).join('')}</tr>`).join('')}
+      </tbody></table></div>
+    <div class="text-muted" style="font-size:.75rem;line-height:1.6;margin:.6rem 0 .2rem">
+      <b>How to read the tables below:</b>
+      <b>Average</b> = what a typical investor got ·
+      <b>Worst</b> = the unluckiest start date ·
+      <b>Best</b> = the luckiest start date ·
+      <b>vs</b> = MAQS minus that benchmark over the same dates (green = MAQS ahead) ·
+      <b>MAQS beat it</b> = on how many start dates MAQS finished higher ·
+      <b>Smallest lead</b> = the closest the benchmark came (negative = MAQS lost on that date) ·
+      3-year figures are per year (p.a.).
+    </div>`;
+}
+
 function renderRolling() {
   const card = document.getElementById('rolling-card');
   if (!card) return;
@@ -875,6 +905,7 @@ function renderRolling() {
     `<th>${n.replace('NSE Multi Asset ', 'MA ')}</th><th>vs ${n.replace('NSE Multi Asset ', 'MA ')}</th>`).join('')}</tr></thead>`;
   const n = ms.length;
   let html = '';
+  const win_sum = [];
   for (const [L, name] of [[12, '1 Year'], [36, '3 Years']]) {
     if (n < L) continue;
     const dated = [];
@@ -887,6 +918,11 @@ function renderRolling() {
     const avg = xs => xs.reduce((a, b) => a + b, 0) / xs.length;
     const beat = i => all[0].filter((v, t) => v > all[i][t]).length;
     const stat = (lab, f) => `<tr><td class="text-muted">${lab}</td>${cell(f(all[0]))}${all.slice(1).map(xs => cell(f(xs)) + '<td></td>').join('')}</tr>`;
+    win_sum.push({ name, n: all[0].length, unit: 'month-ends', pos: all[0].filter(v => v > 0).length, worst: Math.min(...all[0]),
+                   beat: all.slice(1).map((_, i) => beat(i + 1)) });
+    const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY.windows[`${L / 12}Y`];
+    if (w) win_sum.push({ name, n: w.days, unit: 'trading days', pos: w.stats.MAQS.pos, worst: w.stats.MAQS.min,
+                          beat: series.slice(1).map(([nm]) => w.beat[nm === r.bench_name ? 'Nifty 500' : nm]) });
     html += `
       <h4 style="margin:1rem 0 .4rem">${name}${L > 12 ? ' <span class="text-muted" style="font-size:.75rem">(annualised, % p.a.)</span>' : ''}</h4>
       <div style="overflow-x:auto"><table class="data-table">${head('Period (close → close)')}<tbody>
@@ -899,6 +935,7 @@ function renderRolling() {
         ${dailyRows(L / 12, series.map(([nm]) => nm === r.bench_name ? 'Nifty 500' : nm), 2 * series.length)}
       </tbody></table></div>`;
   }
+  if (html) html = rollingIntro(win_sum, series.slice(1).map(([nm]) => nm === r.bench_name ? 'Nifty 500' : nm.replace('NSE Multi Asset ', 'MA '))) + html;
   card.style.display = html ? '' : 'none';
   document.getElementById('rolling-sub').textContent =
     `Date-wise: periods ending ${lastDay(ms[n - 1])}, stepping back one year at a time · ` +
