@@ -19,6 +19,10 @@ const VARIANTS = {
 const VKEYS = [SLEEVE];
 const BENCH_COLOR = '#8b5cf6';
 const UNIV_LABEL = { T759: 'All Indices', T759L: 'All Indices · Liquid ≥ ₹5 Cr/day',
+  T759L10D30: 'All Indices · Liquid ≥ ₹10 Cr (30D avg)',
+  T759L10D60: 'All Indices · Liquid ≥ ₹10 Cr (60D avg)',
+  T759L10D63: 'All Indices · Liquid ≥ ₹10 Cr (3M avg)',
+  T759L10D126: 'All Indices · Liquid ≥ ₹10 Cr (6M avg)',
   T759L15D30: 'All Indices · Liquid ≥ ₹15 Cr (30D avg)', T759L15D126: 'All Indices · Liquid ≥ ₹15 Cr (6M avg)',
   T759L5C7D30: 'All Indices · Liquid ≥ ₹5 Cr (30D avg) · 7% cap',
   T759L5C7D126: 'All Indices · Liquid ≥ ₹5 Cr (6M avg) · 7% cap' };
@@ -26,14 +30,19 @@ const UNIV_LABEL = { T759: 'All Indices', T759L: 'All Indices · Liquid ≥ ₹5
    screen: a stock is eligible at a month-end only if its median daily turnover over the previous 60 sessions was
    at least ₹5 Cr. Built nightly by run_multiasset_backtests.py (EXTRA_JOBS) -> data.js key T759L. */
 const PORTFOLIOS = [
-  { key: 'T759',  label: 'MAQS',                 short: 'MAQS' },
+  { key: 'T759',  label: 'MAQS',            short: 'MAQS' },
   { key: 'T759L', label: 'Liquid ≥ ₹5 Cr',  short: 'MAQS Liquid' },
-  /* Liquidity variants: screen on the MEAN daily turnover over 30 sessions (30D) or 126 sessions (6M); "7% cap" = no
-     stock above 7% of total capital (gold 10% + silver 10% fixed, stocks share the 80%). */
-  { key: 'T759L15D30',   label: '₹15 Cr · 30D',        short: 'MAQS Liquid 15 (30D)' },
-  { key: 'T759L15D126',  label: '₹15 Cr · 6M',         short: 'MAQS Liquid 15 (6M)' },
-  { key: 'T759L5C7D30',  label: '₹5 Cr · 7% cap · 30D', short: 'MAQS Liquid 5 Cap 7% (30D)' },
-  { key: 'T759L5C7D126', label: '₹5 Cr · 7% cap · 6M',  short: 'MAQS Liquid 5 Cap 7% (6M)' },
+  /* Liquidity variants, shown as labelled groups (group = rule, label = window): screen on the MEAN daily turnover over
+     30 / 60 / 63 (3M) / 126 (6M) sessions; "7% cap" = no stock above 7% of total capital (gold 10% + silver 10% fixed,
+     stocks share the 80%); otherwise the engine's 8%-of-total cap. */
+  { key: 'T759L10D30',   group: '₹10 Cr', label: '30D', short: 'MAQS Liquid 10 (30D)' },
+  { key: 'T759L10D60',   group: '₹10 Cr', label: '60D', short: 'MAQS Liquid 10 (60D)' },
+  { key: 'T759L10D63',   group: '₹10 Cr', label: '3M',  short: 'MAQS Liquid 10 (3M)' },
+  { key: 'T759L10D126',  group: '₹10 Cr', label: '6M',  short: 'MAQS Liquid 10 (6M)' },
+  { key: 'T759L15D30',   group: '₹15 Cr', label: '30D', short: 'MAQS Liquid 15 (30D)' },
+  { key: 'T759L15D126',  group: '₹15 Cr', label: '6M',  short: 'MAQS Liquid 15 (6M)' },
+  { key: 'T759L5C7D30',  group: '₹5 Cr · 7% cap', label: '30D', short: 'MAQS Liquid 5 Cap 7% (30D)' },
+  { key: 'T759L5C7D126', group: '₹5 Cr · 7% cap', label: '6M',  short: 'MAQS Liquid 5 Cap 7% (6M)' },
 ].filter(p => M.runs[`${p.key}_goldsilver`]);
 const pname = () => (PORTFOLIOS.find(p => p.key === state.universe) || PORTFOLIOS[0]).short;
 
@@ -328,8 +337,16 @@ function renderPortfolioSwitch() {
   const el = document.getElementById('portfolio-switch');
   if (!el) return;
   el.style.display = PORTFOLIOS.length > 1 ? '' : 'none';
-  el.innerHTML = PORTFOLIOS.map(p => `<button class="univ-btn${p.key === state.universe ? ' active' : ''}" style="white-space:nowrap"
-    onclick="switchPortfolio('${p.key}')">${p.label}</button>`).join('');
+  const btn = p => `<button class="univ-btn${p.key === state.universe ? ' active' : ''}" style="white-space:nowrap${p.group ? ';padding:.4rem .6rem' : ''}"
+    onclick="switchPortfolio('${p.key}')" title="${p.short}">${p.label}</button>`;
+  const groups = [...new Set(PORTFOLIOS.filter(p => p.group).map(p => p.group))];
+  el.style.flexWrap = 'wrap';
+  el.style.maxWidth = '760px';
+  el.style.alignItems = 'center';
+  el.innerHTML = PORTFOLIOS.filter(p => !p.group).map(btn).join('') + groups.map(g =>
+    `<span style="display:inline-flex;align-items:center;gap:.15rem;border-left:1px solid var(--border);padding-left:.4rem">
+       <span style="font-size:.66rem;color:var(--slate);opacity:.8;white-space:nowrap;margin-right:.1rem">${g}</span>
+       ${PORTFOLIOS.filter(p => p.group === g).map(btn).join('')}</span>`).join('');
 }
 function switchPortfolio(u) {
   if (!PORTFOLIOS.some(p => p.key === u) || u === state.universe) return;
@@ -2266,9 +2283,9 @@ function tvTag(h) {
   const v = days ? h[`tva${days}`] : h.tv60;
   if (v == null) return '';
   const f = v => v >= 100 ? v.toFixed(0) : v.toFixed(1);
-  const lab = days ? `Avg ₹${f(v)} Cr/day (${days === 30 ? '30D' : '6M'})` : `Turnover ₹${f(v)} Cr/day`;
+  const lab = days ? `Avg ₹${f(v)} Cr/day (${{ 30: '30D', 60: '60D', 63: '3M', 126: '6M' }[days] || days + 'D'})` : `Turnover ₹${f(v)} Cr/day`;
   return `<div style="font-size:.62rem;font-weight:500;opacity:.85;white-space:nowrap;color:${v < min ? 'var(--rose)' : 'var(--slate)'}"
-    title="Daily turnover (close × volume, NSE): median last 60 sessions ₹${f(h.tv60)} Cr, median last 20 ₹${f(h.tv20)} Cr${h.tva30 != null ? `, average last 30 ₹${f(h.tva30)} Cr, average last 6 months ₹${f(h.tva126)} Cr` : ''}">${lab}</div>`;
+    title="Daily turnover (close × volume, NSE): median last 60 sessions ₹${f(h.tv60)} Cr, median last 20 ₹${f(h.tv20)} Cr${h.tva30 != null ? `, average last 30 ₹${f(h.tva30)} Cr, last 60 ₹${f(h.tva60)} Cr, last 3 months ₹${f(h.tva63)} Cr, last 6 months ₹${f(h.tva126)} Cr` : ''}">${lab}</div>`;
 }
 
 function recalcPortInvest() { renderHoldings(); }
