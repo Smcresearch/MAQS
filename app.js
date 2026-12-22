@@ -18,13 +18,22 @@ const VARIANTS = {
 };
 const VKEYS = [SLEEVE];
 const BENCH_COLOR = '#8b5cf6';
-const UNIV_LABEL = { T759: 'All Indices', T759L: 'All Indices · Liquid ≥ ₹5 Cr/day' };
+const UNIV_LABEL = { T759: 'All Indices', T759L: 'All Indices · Liquid ≥ ₹5 Cr/day',
+  T759L15D30: 'All Indices · Liquid ≥ ₹15 Cr (30D avg)', T759L15D126: 'All Indices · Liquid ≥ ₹15 Cr (6M avg)',
+  T759L5C7D30: 'All Indices · Liquid ≥ ₹5 Cr (30D avg) · 7% cap',
+  T759L5C7D126: 'All Indices · Liquid ≥ ₹5 Cr (6M avg) · 7% cap' };
 /* The portfolios in the header switch (top right). MAQS Liquid is the same model and sleeve with a liquidity
    screen: a stock is eligible at a month-end only if its median daily turnover over the previous 60 sessions was
    at least ₹5 Cr. Built nightly by run_multiasset_backtests.py (EXTRA_JOBS) -> data.js key T759L. */
 const PORTFOLIOS = [
   { key: 'T759',  label: 'MAQS',                 short: 'MAQS' },
   { key: 'T759L', label: 'Liquid ≥ ₹5 Cr',  short: 'MAQS Liquid' },
+  /* Liquidity variants: screen on the MEAN daily turnover over 30 sessions (30D) or 126 sessions (6M); "7% cap" = no
+     stock above 7% of total capital (gold 10% + silver 10% fixed, stocks share the 80%). */
+  { key: 'T759L15D30',   label: '₹15 Cr · 30D',        short: 'MAQS Liquid 15 (30D)' },
+  { key: 'T759L15D126',  label: '₹15 Cr · 6M',         short: 'MAQS Liquid 15 (6M)' },
+  { key: 'T759L5C7D30',  label: '₹5 Cr · 7% cap · 30D', short: 'MAQS Liquid 5 Cap 7% (30D)' },
+  { key: 'T759L5C7D126', label: '₹5 Cr · 7% cap · 6M',  short: 'MAQS Liquid 5 Cap 7% (6M)' },
 ].filter(p => M.runs[`${p.key}_goldsilver`]);
 const pname = () => (PORTFOLIOS.find(p => p.key === state.universe) || PORTFOLIOS[0]).short;
 
@@ -326,7 +335,7 @@ function switchPortfolio(u) {
   if (!PORTFOLIOS.some(p => p.key === u) || u === state.universe) return;
   state.universe = u;
   VARIANTS[SLEEVE].short = pname();
-  history.replaceState(null, '', u === 'T759' ? location.pathname : `${location.pathname}?p=liquid`);
+  history.replaceState(null, '', u === 'T759' ? location.pathname : `${location.pathname}?p=${u === 'T759L' ? 'liquid' : u.toLowerCase()}`);
   renderPortfolioSwitch();
   renderSizingBar();
   renderHeader();
@@ -2248,11 +2257,18 @@ function renderHoldings() {
 }
 
 /* Median daily turnover (NSE close × volume) over the last 60 sessions, from build_multiasset.py. */
+/* Daily turnover under each holding, on the measure the selected portfolio screens on: median of 60 sessions
+   (MAQS, MAQS Liquid) or mean of 30 / 126 sessions (the variants). Red = below that portfolio's minimum. */
 function tvTag(h) {
   if (h.tv60 == null) return '';
+  const x = (M.meta.extra_universes || []).find(e => e.key === state.universe) || {};
+  const days = x.turnover_days, min = x.min_turnover_cr || 5;
+  const v = days ? h[`tva${days}`] : h.tv60;
+  if (v == null) return '';
   const f = v => v >= 100 ? v.toFixed(0) : v.toFixed(1);
-  return `<div style="font-size:.62rem;font-weight:500;opacity:.85;white-space:nowrap;color:${h.tv60 < 5 ? 'var(--rose)' : 'var(--slate)'}"
-    title="Median daily turnover (close × volume, NSE): last 60 sessions ₹${f(h.tv60)} Cr, last 20 ₹${f(h.tv20)} Cr, lowest day ₹${f(h.tv_min60)} Cr">Turnover ₹${f(h.tv60)} Cr/day</div>`;
+  const lab = days ? `Avg ₹${f(v)} Cr/day (${days === 30 ? '30D' : '6M'})` : `Turnover ₹${f(v)} Cr/day`;
+  return `<div style="font-size:.62rem;font-weight:500;opacity:.85;white-space:nowrap;color:${v < min ? 'var(--rose)' : 'var(--slate)'}"
+    title="Daily turnover (close × volume, NSE): median last 60 sessions ₹${f(h.tv60)} Cr, median last 20 ₹${f(h.tv20)} Cr${h.tva30 != null ? `, average last 30 ₹${f(h.tva30)} Cr, average last 6 months ₹${f(h.tva126)} Cr` : ''}">${lab}</div>`;
 }
 
 function recalcPortInvest() { renderHoldings(); }
@@ -2309,8 +2325,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (new URLSearchParams(location.search).get('p') === 'liquid' && PORTFOLIOS.some(p => p.key === 'T759L')) {
-    state.universe = 'T759L';
+  const qp = (new URLSearchParams(location.search).get('p') || '').toLowerCase();
+  const qport = PORTFOLIOS.find(p => (p.key === 'T759L' ? 'liquid' : p.key.toLowerCase()) === qp);
+  if (qport) {
+    state.universe = qport.key;
     VARIANTS[SLEEVE].short = pname();
   }
   renderPortfolioSwitch();
