@@ -25,7 +25,10 @@ const UNIV_LABEL = { T759: 'All Indices', T759L: 'All Indices · Liquid ≥ ₹5
   T759L10D126: 'All Indices · Liquid ≥ ₹10 Cr (6M avg)',
   T759L15D30: 'All Indices · Liquid ≥ ₹15 Cr (30D avg)', T759L15D126: 'All Indices · Liquid ≥ ₹15 Cr (6M avg)',
   T759L5C7D30: 'All Indices · Liquid ≥ ₹5 Cr (30D avg) · 7% cap',
-  T759L5C7D126: 'All Indices · Liquid ≥ ₹5 Cr (6M avg) · 7% cap' };
+  T759L5C7D126: 'All Indices · Liquid ≥ ₹5 Cr (6M avg) · 7% cap',
+  T759L5C5D30: 'All Indices · Liquid ≥ ₹5 Cr (30D avg) · 5% cap',
+  T759L5C5D63: 'All Indices · Liquid ≥ ₹5 Cr (3M avg) · 5% cap',
+  T759L5C5D126: 'All Indices · Liquid ≥ ₹5 Cr (6M avg) · 5% cap' };
 /* The portfolios in the header switch (top right). MAQS Liquid is the same model and sleeve with a liquidity
    screen: a stock is eligible at a month-end only if its median daily turnover over the previous 60 sessions was
    at least ₹5 Cr. Built nightly by run_multiasset_backtests.py (EXTRA_JOBS) -> data.js key T759L. */
@@ -33,7 +36,7 @@ const PORTFOLIOS = [
   { key: 'T759',  label: 'MAQS',            short: 'MAQS' },
   { key: 'T759L', label: 'Liquid ≥ ₹5 Cr',  short: 'MAQS Liquid' },
   /* Liquidity variants, shown as labelled groups (group = rule, label = window): screen on the MEAN daily turnover over
-     30 / 60 / 63 (3M) / 126 (6M) sessions; "7% cap" = no stock above 7% of total capital (gold 10% + silver 10% fixed,
+     30 / 60 / 63 (3M) / 126 (6M) sessions; "7% cap" / "5% cap" = no stock above 7% / 5% of total capital (gold 10% + silver 10% fixed,
      stocks share the 80%); otherwise the engine's 8%-of-total cap. */
   { key: 'T759L10D30',   group: '₹10 Cr', label: '30D', short: 'MAQS Liquid 10 (30D)' },
   { key: 'T759L10D60',   group: '₹10 Cr', label: '60D', short: 'MAQS Liquid 10 (60D)' },
@@ -43,6 +46,9 @@ const PORTFOLIOS = [
   { key: 'T759L15D126',  group: '₹15 Cr', label: '6M',  short: 'MAQS Liquid 15 (6M)' },
   { key: 'T759L5C7D30',  group: '₹5 Cr · 7% cap', label: '30D', short: 'MAQS Liquid 5 Cap 7% (30D)' },
   { key: 'T759L5C7D126', group: '₹5 Cr · 7% cap', label: '6M',  short: 'MAQS Liquid 5 Cap 7% (6M)' },
+  { key: 'T759L5C5D30',  group: '₹5 Cr · 5% cap', label: '30D', short: 'MAQS Liquid 5 Cap 5% (30D)' },
+  { key: 'T759L5C5D63',  group: '₹5 Cr · 5% cap', label: '3M',  short: 'MAQS Liquid 5 Cap 5% (3M)' },
+  { key: 'T759L5C5D126', group: '₹5 Cr · 5% cap', label: '6M',  short: 'MAQS Liquid 5 Cap 5% (6M)' },
 ].filter(p => M.runs[`${p.key}_goldsilver`]);
 const pname = () => (PORTFOLIOS.find(p => p.key === state.universe) || PORTFOLIOS[0]).short;
 
@@ -557,7 +563,7 @@ function renderHeader() {
       + ` and the silver sleeve starts ${fmtMonth(sw)}`
     : '';
   document.getElementById('backtest-period').textContent =
-    `Backtest: ${fmtMonth(w.first)} – ${fmtMonth(w.last)} · ${w.months} completed months${noSilver} · all metrics computed over this period${sizeNote}${liveNote}`;
+    `Backtest: ${fmtMonth(w.first)} – ${fmtMonth(w.last)} · ${w.months} completed months${noSilver} · all metrics computed over this period, each month’s profit reinvested${sizeNote}${liveNote}`;
 
   /* The header regime badge ("Bullion: return up, drawdown down") was removed:
      it editorialised the sleeve comparison in the masthead, where the same
@@ -1596,8 +1602,8 @@ function renderMetrics() {
   const rowsSpec = [
     ['Months', r => r.months, 'Length of the common backtest window'],
     ['Total Return', r => pct(r.total_return), 'Compounded over the window'],
-    ['Growth of ₹1', r => '₹' + num(r.growth_of_1), ''],
-    ['CAGR', r => pct(r.cagr), 'Annualised'],
+    ['Growth of ₹1', r => '₹' + num(r.growth_of_1), 'Each month’s profit reinvested'],
+    ['CAGR', r => pct(r.cagr), 'Annualised, profit reinvested monthly'],
     ['Benchmark CAGR', r => pct(r.bench_cagr), ''],
     ['Alpha (ann.)', r => spct(r.alpha_ann), 'CAGR less benchmark CAGR'],
     ['Volatility', r => pct(r.vol), 'Annualised stdev of monthly returns'],
