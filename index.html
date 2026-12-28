@@ -98,6 +98,7 @@
                      color:var(--cyan);font-family:var(--mono);font-weight:700;padding:.35rem .5rem;font-size:.85rem">
           </div>
           <div class="layer-tabs" id="sizing-tabs"></div>
+          <div class="layer-tabs" id="reinvest-tabs"></div>
         </div>
       </div>
     </div>
@@ -158,7 +159,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Growth of ₹1</h3>
-              <span class="card-sub">Compounded monthly against the benchmark</span>
+              <span class="card-sub" data-simple="Monthly returns added up (profit not reinvested) against the benchmark">Compounded monthly against the benchmark</span>
             </div>
             <div class="chart-controls" data-for="equityOverview"></div>
           </div>
@@ -184,7 +185,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Risk vs Reward</h3>
-              <span class="card-sub">Annualised volatility against CAGR — MAQS, the benchmark and each metal on its own</span>
+              <span class="card-sub" data-simple="Annualised volatility against return per year (profit not reinvested) — MAQS and the benchmark; each metal at its own CAGR">Annualised volatility against CAGR — MAQS, the benchmark and each metal on its own</span>
             </div>
           </div>
           <div class="chart-area-sm">
@@ -232,7 +233,7 @@
           <div class="card-header">
             <div>
               <h3 class="card-title">Underwater Curve (Drawdown)</h3>
-              <span class="card-sub">Peak-to-trough, compounded monthly</span>
+              <span class="card-sub" data-simple="Fall from the peak as a share of the fixed capital, profit not reinvested">Peak-to-trough, compounded monthly</span>
             </div>
           </div>
           <div class="chart-area-sm">
@@ -295,7 +296,7 @@
               <thead>
                 <tr>
                   <th>Sleeve</th><th>Stocks</th><th>Gold</th><th>Silver</th>
-                  <th>CAGR</th><th>Alpha</th><th>Vol</th><th>Sharpe</th><th>Sortino</th>
+                  <th data-simple="Return p.a.">CAGR</th><th>Alpha</th><th>Vol</th><th>Sharpe</th><th>Sortino</th>
                   <th>Calmar</th><th>Max DD</th><th>Beta</th><th>Win Rate</th>
                 </tr>
               </thead>
@@ -567,7 +568,7 @@
   <script src="holdings.js?v=14"></script>
   <script src="mcap.js?v=4"></script>
   <script src="rolling_daily.js?v=4"></script>
-  <script src="app.js?v=32"></script>
+  <script src="app.js?v=33"></script>
   <script src="factsheet.js?v=13"></script>
 </body>
 </html>

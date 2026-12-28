@@ -90,6 +90,24 @@ const charts = {};
 let sizing = { mode: 'model', amount: 100000 };
 const _seriesCache = {};
 
+/* ── PROFIT MODE ─────────────────────────────────
+   reinvest = true  : each month's profit stays in, so returns compound (CAGR).
+   reinvest = false : every month starts with the same capital — profit is taken out, a loss is topped up —
+                      so returns add up: growth of ₹1 = 1 + the sum of the monthly returns, the yearly figure
+                      is the simple return per year on that fixed capital, and a drawdown is the fall from
+                      the peak as a share of that capital.
+   Every total on the site goes through grow() / perYear() / fall(), so the switch is this one flag. A single
+   month's return, volatility, Sharpe, beta and the like are per-month statistics and do not change.
+   Left compounded on purpose: Bullion Analytics (buy-and-hold ETF facts), the fact sheet, and the
+   every-trading-day rolling windows (rolling_daily.js is pre-built compounded, so they are hidden instead). */
+let reinvest = true;
+const grow = xs => xs.reduce(reinvest ? (g, r) => g * (1 + r) : (g, r) => g + r, 1);
+const perYear = (tot, m) => reinvest ? Math.pow(1 + tot, 12 / m) - 1 : tot * 12 / m;
+const step = (eq, r) => reinvest ? eq * (1 + r) : eq + r;            // one month on a growth-of-1 curve
+const fall = (eq, peak) => reinvest ? eq / peak - 1 : eq - peak;      // eq, peak on a growth-of-1 curve
+const CAGR = () => reinvest ? 'CAGR' : 'Return p.a.';
+const HOW = () => reinvest ? 'compounded' : 'added up (profit not reinvested)';
+
 function haveBooks(u, v) {
   return typeof MONTHLY_HOLDINGS !== 'undefined' && !!MONTHLY_HOLDINGS[`${u}_${v}`];
 }
@@ -103,7 +121,7 @@ function exactReturn(holds) {
 }
 
 function amountSeries(u, v) {
-  const ck = `${u}_${v}_${sizing.amount}`;
+  const ck = `${u}_${v}_${sizing.amount}_${reinvest}`;
   if (_seriesCache[ck]) return _seriesCache[ck];
 
   const books = MONTHLY_HOLDINGS[`${u}_${v}`] || {};
@@ -120,9 +138,10 @@ function amountSeries(u, v) {
     out.adj.push(adj);
     if (s.invested > wealth) out.overshoot = Math.max(out.overshoot, s.invested / wealth - 1);
     out.minAmount = Math.max(out.minAmount, s.invested);
-    wealth *= (1 + r);
+    if (reinvest) wealth *= (1 + r);      // not reinvested: next month starts from the same capital
   });
-  out.final = wealth;
+  out.capital = wealth;                              // what the next (live) month is sized against
+  out.final = sizing.amount * grow(out.rets);        // capital plus every month's profit
   _seriesCache[ck] = out;
   return out;
 }
@@ -144,24 +163,24 @@ function computeMetrics(port, bench, rf) {
   // and Sortino by a couple of basis points against the published figures.
   const rfArr = Array.isArray(rf) ? rf : port.map(() => rf);
 
-  const growth = port.reduce((a, r) => a * (1 + r), 1);
-  const bgrowth = bench.reduce((a, r) => a * (1 + r), 1);
-  const cagr = growth ** (1 / yrs) - 1;
-  const bcagr = bgrowth ** (1 / yrs) - 1;
+  const growth = grow(port);
+  const bgrowth = grow(bench);
+  const cagr = perYear(growth - 1, n);
+  const bcagr = perYear(bgrowth - 1, n);
 
   const excess = port.map((r, i) => r - rfArr[i] / 12);
   const negDev = Math.sqrt(mean(excess.map(x => Math.min(x, 0) ** 2))) * S12;
 
   let eq = 1, peak = 0, mdd = 0, under = 0, longest = 0;
   port.forEach(r => {
-    eq *= (1 + r); peak = Math.max(peak, eq);
-    const dd = eq / peak - 1;
+    eq = step(eq, r); peak = Math.max(peak, eq);
+    const dd = fall(eq, peak);
     mdd = Math.min(mdd, dd);
     under = dd < -1e-9 ? under + 1 : 0;
     longest = Math.max(longest, under);
   });
   let beq = 1, bpeak = 0, bmdd = 0;
-  bench.forEach(r => { beq *= (1 + r); bpeak = Math.max(bpeak, beq); bmdd = Math.min(bmdd, beq / bpeak - 1); });
+  bench.forEach(r => { beq = step(beq, r); bpeak = Math.max(bpeak, beq); bmdd = Math.min(bmdd, fall(beq, bpeak)); });
 
   const wins = port.filter(r => r > 0), losses = port.filter(r => r <= 0);
   const downside = port.filter(r => r < 0);      // strictly negative, unlike `losses`
@@ -204,9 +223,9 @@ function computeMetrics(port, bench, rf) {
 
 const _metricCache = {};
 function amountMetrics(u, v) {
-  const ck = `${u}_${v}_${sizing.amount}`;
+  const ck = `${u}_${v}_${sizing.amount}_${reinvest}`;
   if (_metricCache[ck]) return _metricCache[ck];
-  const model = M.runs[`${u}_${v}`];
+  const model = modelRun(u, v);
   const s = amountSeries(u, v);
   const m = computeMetrics(s.rets, benchRets(u), mon(u, SLEEVE).map(r => r.rf));
   // Carry over what does not depend on sizing: labels, sleeve weights, and the
@@ -226,8 +245,19 @@ function amountMetrics(u, v) {
 function sized(u = state.universe, v = state.variant) {
   return sizing.mode === 'amount' && haveBooks(u, v);
 }
+/* The model book's statistics: the published ones when profit is reinvested (the Python extractor's, same
+   formulas), recomputed from the same monthly returns when it is not. */
+function modelRun(u = state.universe, v = state.variant) {
+  const k = `${u}_${v}`;
+  if (reinvest) return M.runs[k];
+  if (!_metricCache[k]) {
+    _metricCache[k] = { ...M.runs[k],
+      ...computeMetrics(mon(u, v).map(r => r.port_ret), benchRets(u), mon(u, SLEEVE).map(r => r.rf)) };
+  }
+  return _metricCache[k];
+}
 function run(u = state.universe, v = state.variant) {
-  return sized(u, v) ? amountMetrics(u, v) : M.runs[`${u}_${v}`];
+  return sized(u, v) ? amountMetrics(u, v) : modelRun(u, v);
 }
 function mon(u = state.universe, v = state.variant) { return M.monthly[`${u}_${v}`]; }
 /* The month list, benchmark and risk-free series are properties of the universe,
@@ -299,19 +329,17 @@ function book() {
 
 /* ── MATH ────────────────────────────────────── */
 function growth(rets, start = 1) {
-  let v = start;
-  return rets.map(r => (v *= (1 + r)));
+  let v = 1;
+  return rets.map(r => start * (v = step(v, r)));
 }
 function underwater(rets) {
   let peak = 0;
-  return growth(rets).map(v => { peak = Math.max(peak, v); return (v / peak - 1) * 100; });
+  return growth(rets).map(v => { peak = Math.max(peak, v); return fall(v, peak) * 100; });
 }
 function rolling(rets, w = 12) {
   return rets.map((_, i) => {
     if (i < w - 1) return null;
-    let p = 1;
-    for (let j = i - w + 1; j <= i; j++) p *= (1 + rets[j]);
-    return (p - 1) * 100;
+    return (grow(rets.slice(i - w + 1, i + 1)) - 1) * 100;
   });
 }
 
@@ -389,8 +417,16 @@ function setAmount(v) {
   }, 250);
 }
 
+function setReinvest(on) {
+  reinvest = !!on;
+  renderSizingBar();
+  renderHeader();
+  renderTab(state.tab);
+}
+
 window.setSizingMode = setSizingMode;
 window.setAmount = setAmount;
+window.setReinvest = setReinvest;
 
 function switchTab(tab) {
   state.tab = tab;
@@ -534,7 +570,7 @@ function liveRow(u = state.universe, v = state.variant) {
   // has compounded to, and carry across only what the rounding changed.
   const books = MONTHLY_HOLDINGS[`${u}_${v}`] || {};
   const holds = books[M.live.month] || [];
-  const s = sizeBook(holds, amountSeries(u, v).final);
+  const s = sizeBook(holds, amountSeries(u, v).capital);
   const exact = exactReturn(holds);
   if (s.ret == null || exact == null) return model;
   return { ...model, port_ret: model.port_ret + (s.ret / 100 - exact) };
@@ -563,7 +599,7 @@ function renderHeader() {
       + ` and the silver sleeve starts ${fmtMonth(sw)}`
     : '';
   document.getElementById('backtest-period').textContent =
-    `Backtest: ${fmtMonth(w.first)} – ${fmtMonth(w.last)} · ${w.months} completed months${noSilver} · all metrics computed over this period, each month’s profit reinvested${sizeNote}${liveNote}`;
+    `Backtest: ${fmtMonth(w.first)} – ${fmtMonth(w.last)} · ${w.months} completed months${noSilver} · all metrics computed over this period, ${reinvest ? 'each month’s profit reinvested' : 'profit NOT reinvested (taken out each month, same capital every month)'}${sizeNote}${liveNote}`;
 
   /* The header regime badge ("Bullion: return up, drawdown down") was removed:
      it editorialised the sleeve comparison in the masthead, where the same
@@ -586,6 +622,17 @@ function renderSizingBar() {
       `<button class="layer-tab-btn ${sizing.mode === m ? 'active' : ''}"
          onclick="setSizingMode('${m}')">${label}</button>`).join('');
   }
+  const rt = document.getElementById('reinvest-tabs');
+  if (rt) {
+    rt.innerHTML = [[true, 'Profit reinvested'], [false, 'Profit not reinvested']].map(([on, label]) =>
+      `<button class="layer-tab-btn ${reinvest === on ? 'active' : ''}" onclick="setReinvest(${on})"
+         title="${on ? 'Each month’s profit stays invested, so returns compound (CAGR)'
+                     : 'Each month’s profit is taken out and every month starts with the same capital, so returns add up'}">${label}</button>`).join('');
+  }
+  document.querySelectorAll('[data-simple]').forEach(el => {
+    if (el.dataset.reinv == null) el.dataset.reinv = el.textContent;
+    el.textContent = reinvest ? el.dataset.reinv : el.dataset.simple;
+  });
   const sub = document.getElementById('sizing-sub');
   if (!sub) return;
   if (sizing.mode === 'model') {
@@ -596,7 +643,12 @@ function renderSizingBar() {
     const over = r.overshoot ? ` Largest month needed ${pct(r.overshoot, 1)} more than the capital on hand at the time.` : '';
     sub.textContent = `Every statistic below is restated for ${money(sizing.amount)}: each month's book re-sized into whole `
       + `shares (minimum 1 of each), and only what that rounding changed is carried onto the published month. `
-      + `Capital compounds, so the effect fades as the book grows — at a large enough amount the numbers converge on the model's.${over}`;
+      + (reinvest ? `Capital compounds, so the effect fades as the book grows — at a large enough amount the numbers converge on the model's.${over}`
+                  : `Profit is not reinvested, so every month is sized against the same ${money(sizing.amount)}.${over}`);
+  }
+  if (!reinvest) {
+    sub.textContent += ' Profit not reinvested: each month’s profit is taken out (a loss is topped up), so every month starts '
+      + 'with the same capital and returns add up instead of compounding. Bullion Analytics and the fact sheet stay compounded.';
   }
 }
 
@@ -619,7 +671,7 @@ function renderOverview() {
 
   const t = monthTally();
   const kpis = [
-    { label: 'CAGR', value: pct(r.cagr, 2), color: 'var(--emerald)',
+    { label: CAGR(), value: pct(r.cagr, 2), color: 'var(--emerald)',
       sub: `${r.bench_name} ${pct(r.bench_cagr, 2)}` },
     { label: 'Alpha (ann.)', value: spct(r.alpha_ann, 2),
       color: r.alpha_ann >= 0 ? 'var(--emerald)' : 'var(--rose)', sub: `vs ${r.bench_name}` },
@@ -641,11 +693,11 @@ function renderOverview() {
       label: `${money(sizing.amount)} would be`, value: money(r.final_value),
       color: 'var(--cyan)', sub: `${spct(r.total_return, 1)} over ${r.months} months`
     });
-    const model = M.runs[`${state.universe}_${state.variant}`];
+    const model = modelRun();
     kpis.push({
       label: 'vs Model Book', value: spct(r.cagr - model.cagr, 2),
       color: r.cagr >= model.cagr ? 'var(--emerald)' : 'var(--rose)',
-      sub: `model CAGR ${pct(model.cagr, 2)}`
+      sub: `model ${CAGR()} ${pct(model.cagr, 2)}`
     });
   }
   document.getElementById('kpi-row').innerHTML = kpis.map(k => `
@@ -686,8 +738,8 @@ function renderOverview() {
 
   const pts = VKEYS.map(v => ({
     label: VARIANTS[v].label, color: VARIANTS[v].color,
-    x: M.runs[`${state.universe}_${v}`].vol * 100,
-    y: M.runs[`${state.universe}_${v}`].cagr * 100
+    x: modelRun(state.universe, v).vol * 100,
+    y: modelRun(state.universe, v).cagr * 100
   }));
   pts.push({ label: r.bench_name, color: BENCH_COLOR, x: r.bench_vol * 100, y: r.bench_cagr * 100 });
   maList().forEach(k => {
@@ -705,11 +757,11 @@ function renderOverview() {
   }, {
     interaction: { mode: 'nearest', intersect: true },
     plugins: {
-      tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(1)}% CAGR at ${c.parsed.x.toFixed(1)}% vol` } }
+      tooltip: { callbacks: { label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(1)}% ${/BEES/.test(c.dataset.label) ? 'CAGR' : CAGR()} at ${c.parsed.x.toFixed(1)}% vol` } }
     },
     scales: {
       x: { title: { display: true, text: 'Annualised volatility %' }, ticks: { callback: v => v + '%' } },
-      y: { title: { display: true, text: 'CAGR %' }, ticks: { callback: v => v + '%' } }
+      y: { title: { display: true, text: reinvest ? 'CAGR %' : 'Return p.a. % (GOLDBEES / SILVERBEES: CAGR)' }, ticks: { callback: v => v + '%' } }
     }
   });
 }
@@ -771,13 +823,8 @@ function renderLiveStrip() {
    so no figure in this table is ever a part-month. */
 function compound(rows, field) {
   if (!rows || !rows.length) return null;
-  let g = 1;
-  for (const r of rows) {
-    const v = r[field];
-    if (v == null || isNaN(v)) return null;
-    g *= (1 + v);
-  }
-  return g - 1;
+  const xs = rows.map(r => r[field]);
+  return xs.some(v => v == null || isNaN(v)) ? null : grow(xs) - 1;
 }
 
 function periodRows(runKey) {
@@ -820,7 +867,7 @@ function periodRows(runKey) {
         val: short ? null : compound(rows, 'port_ret'),
         bench: short ? null : compound(rows, 'bench_ret'),
         ma: Object.fromEntries(maList().map(k => [k, short ? null
-          : rows.reduce((g, x) => g * (1 + M.ma_bench[k].rets[x.trade_month]), 1) - 1]))
+          : grow(rows.map(x => M.ma_bench[k].rets[x.trade_month])) - 1]))
       };
     });
 }
@@ -830,7 +877,7 @@ function periodRows(runKey) {
    alongside it, so a 3Y number is never mistaken for an annual one. */
 function annualise(v, months) {
   if (v == null || !months || months < 12) return null;
-  return Math.pow(1 + v, 12 / months) - 1;
+  return perYear(v, months);
 }
 
 function renderPeriods() {
@@ -845,7 +892,7 @@ function renderPeriods() {
   document.getElementById('periods-title').textContent =
     `Trailing Returns — ${VARIANTS[state.variant].label}`;
   document.getElementById('periods-sub').textContent =
-    `${r.universe_name} · compounded over completed months only, through ` +
+    `${r.universe_name} · ${HOW()} over completed months only, through ` +
     `${fmtMonth(M.meta.window.last)}. The in-progress month is shown separately ` +
     `as Current and is not part of any other row.`;
 
@@ -899,7 +946,7 @@ function renderPeriods() {
    MAQS rebuilt day by day from each month's book, pinned to the published month-ends; benchmarks from daily
    closes). Skipped quietly if the file is absent. keys = ROLLING_DAILY series names in this table's column order. */
 function dailyRows(yrs, keys, span) {
-  const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${yrs}Y`];
+  const w = reinvest && typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${yrs}Y`];
   if (!w) return '';
   const fmtD = d => { const [y, m, dd] = d.split('-'); return `${+dd} ${MON[+m - 1]} ${y}`; };
   const cell = v => `<td class="mono ${tone(v)}">${spct(v)}</td>`;
@@ -957,7 +1004,7 @@ function renderRolling() {
   const r = run();
   const series = [[pname(), rows.map(x => x.port_ret)], [r.bench_name, rows.map(x => x.bench_ret)],
                   ...mas.map(k => [maName(k), maRets(k)])];
-  const win = (xs, a, b, L) => Math.pow(xs.slice(a, b).reduce((g, v) => g * (1 + v), 1), 12 / L) - 1;
+  const win = (xs, a, b, L) => perYear(grow(xs.slice(a, b)) - 1, L);
   const lastDay = m => { const d = new Date(mEnd(m)); return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
   const prevM = m => { const [y, n] = m.split('-').map(Number); return n === 1 ? `${y - 1}-12` : `${y}-${String(n - 1).padStart(2, '0')}`; };
   const cell = (v, bold) => `<td class="mono ${tone(v)}"${bold ? ' style="font-weight:600"' : ''}>${spct(v)}</td>`;
@@ -980,7 +1027,7 @@ function renderRolling() {
     const stat = (lab, f) => `<tr><td class="text-muted">${lab}</td>${cell(f(all[0]))}${all.slice(1).map(xs => cell(f(xs)) + '<td></td>').join('')}</tr>`;
     win_sum.push({ name, n: all[0].length, unit: 'month-ends', pos: all[0].filter(v => v > 0).length, worst: Math.min(...all[0]),
                    beat: all.slice(1).map((_, i) => beat(i + 1)) });
-    const w = typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${L / 12}Y`];
+    const w = reinvest && typeof ROLLING_DAILY !== 'undefined' && ROLLING_DAILY[state.universe]?.windows[`${L / 12}Y`];
     if (w) win_sum.push({ name, n: w.days, unit: 'trading days', pos: w.stats[pname()].pos, worst: w.stats[pname()].min,
                           beat: series.slice(1).map(([nm]) => w.beat[nm === r.bench_name ? 'Nifty 500' : nm]) });
     html += `
@@ -999,7 +1046,8 @@ function renderRolling() {
   card.style.display = html ? '' : 'none';
   document.getElementById('rolling-sub').textContent =
     `Date-wise: periods ending ${lastDay(ms[n - 1])}, stepping back one year at a time · ` +
-    `"vs" = MAQS less that benchmark over the same dates · completed months only`;
+    `"vs" = MAQS less that benchmark over the same dates · completed months only` +
+    (reinvest ? '' : ' · profit not reinvested: returns added up, month-end windows only (the every-trading-day windows need reinvested profit)');
   document.getElementById('rolling-container').innerHTML = html;
 }
 
@@ -1007,7 +1055,7 @@ function renderRolling() {
    return (compounded) in the benchmark's up (down) months / the benchmark's own in those months. Up 120% =
    MAQS gained 1.2x what the benchmark gained in its up months; down 20% = it took 0.2x of the falls. */
 function captureOf(p, b) {
-  const geo = xs => xs.length ? Math.pow(xs.reduce((g, v) => g * (1 + v), 1), 1 / xs.length) - 1 : null;
+  const geo = xs => xs.length ? perYear(grow(xs) - 1, 12 * xs.length) : null;      // per month: geometric, or the plain mean
   const side = up => {
     const i = b.map((v, k) => k).filter(k => up ? b[k] > 0 : b[k] < 0);
     const gp = geo(i.map(k => p[k])), gb = geo(i.map(k => b[k]));
@@ -1110,13 +1158,13 @@ function renderHeatmap(variant) {
     });
     const got = grid[yr].filter(v => v !== null);
     if (got.length) {
-      const total = +((got.reduce((a, v) => a * (1 + v / 100), 1) - 1) * 100).toFixed(2);
+      const total = +((grow(got.map(v => v / 100)) - 1) * 100).toFixed(2);
       const bg = heatColor(total);
       const fg = Math.abs(total) > 4 ? '#fff' : 'rgba(255,255,255,0.75)';
       const liveNote = (liveM && yearOf(liveM) === yr)
         ? ` — excludes the live ${fmtMonth(liveM)} cell` : '';
       html += `<div class="hm-cell hm-total" style="background:${bg};color:${fg}"
-        title="${yr} compounded over the ${got.length} completed month(s) inside the window: ${total}%${liveNote}">${total > 0 ? '+' : ''}${total}</div>`;
+        title="${yr} ${HOW()} over the ${got.length} completed month(s) inside the window: ${total}%${liveNote}">${total > 0 ? '+' : ''}${total}</div>`;
     } else {
       html += '<div class="hm-cell empty"></div>';
     }
@@ -1137,7 +1185,7 @@ function heatYearTable(years, yearOf, rets) {
   const ms = months(), r = run();
   const series = [[pname(), rets], ['Nifty 500', benchRets()], ...maList().map(k => [maName(k).replace('NSE Multi Asset ', 'MA '), maRets(k)])];
   const tot = (xs, yr) => { const v = ms.map((m, i) => yearOf(m) === yr ? xs[i] : null).filter(x => x != null);
-                            return v.length ? { r: v.reduce((g, x) => g * (1 + x), 1) - 1, n: v.length } : null; };
+                            return v.length ? { r: grow(v) - 1, n: v.length } : null; };
   const iN = series.findIndex(([nm]) => nm === 'Nifty 500');
   const cell = (v, b) => `<td class="mono ${tone(v)}"${b ? ' style="font-weight:600"' : ''}>${spct(v)}</td>`;
   const rows = years.map(yr => {
@@ -1149,7 +1197,7 @@ function heatYearTable(years, yearOf, rets) {
   return `<h4 style="margin:1.2rem 0 .4rem">${HM_BASIS === 'fy' ? 'Financial-year' : 'Calendar-year'} returns vs benchmarks</h4>
     <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>${HM_BASIS === 'fy' ? 'Financial year' : 'Year'}</th>${
       series.map(([n]) => `<th>${n}</th>`).join('')}<th>${pname()} vs Nifty 500</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="text-muted" style="font-size:.72rem;margin-top:.4rem">Completed months only, compounded; a year with fewer than 12 months shows its month count.</div>`;
+    <div class="text-muted" style="font-size:.72rem;margin-top:.4rem">Completed months only, ${HOW()}; a year with fewer than 12 months shows its month count.</div>`;
 }
 
 function heatColor(val) {
@@ -1509,7 +1557,7 @@ function renderRisk() {
   document.getElementById('tailTable').innerHTML = `
     <thead><tr><th>Sleeve</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead>
     <tbody>${VKEYS.map(v => {
-      const r = M.runs[`${state.universe}_${v}`];
+      const r = modelRun(state.universe, v);
       return `<tr${v === state.variant ? ' style="background:rgba(34,211,238,.06)"' : ''}>
         <td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${VARIANTS[v].color};margin-right:.5rem"></span>${VARIANTS[v].short}</td>
         ${cols.map(c => `<td class="mono">${c[1](r)}</td>`).join('')}
@@ -1547,7 +1595,7 @@ function renderRisk() {
 ══════════════════════════════════════════════ */
 function renderMetrics() {
   document.getElementById('variantTableBody').innerHTML = VKEYS.map(v => {
-    const r = M.runs[`${state.universe}_${v}`];
+    const r = modelRun(state.universe, v);
     return `<tr${v === state.variant ? ' style="background:rgba(34,211,238,.06)"' : ''}>
       <td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${VARIANTS[v].color};margin-right:.5rem"></span>${r.variant_name}</td>
       <td class="mono">${pct(r.stock_w, 0)}</td>
@@ -1568,11 +1616,11 @@ function renderMetrics() {
   // Radar axes are min-max normalised across the four sleeves, so the shape shows
   // relative standing within this universe, not an absolute score.
   const axes = [
-    ['CAGR', r => r.cagr], ['Sharpe', r => r.sharpe], ['Sortino', r => r.sortino],
+    [CAGR(), r => r.cagr], ['Sharpe', r => r.sharpe], ['Sortino', r => r.sortino],
     ['Calmar', r => r.calmar], ['Low Drawdown', r => r.max_dd],
     ['Low Volatility', r => -r.vol], ['Win Rate', r => r.win_rate]
   ];
-  const raw = VKEYS.map(v => axes.map(a => a[1](M.runs[`${state.universe}_${v}`])));
+  const raw = VKEYS.map(v => axes.map(a => a[1](modelRun(state.universe, v))));
   const norm = raw.map(row => row.map((val, j) => {
     const col = raw.map(r => r[j]);
     const lo = Math.min(...col), hi = Math.max(...col);
@@ -1601,18 +1649,18 @@ function renderMetrics() {
 
   const rowsSpec = [
     ['Months', r => r.months, 'Length of the common backtest window'],
-    ['Total Return', r => pct(r.total_return), 'Compounded over the window'],
-    ['Growth of ₹1', r => '₹' + num(r.growth_of_1), 'Each month’s profit reinvested'],
-    ['CAGR', r => pct(r.cagr), 'Annualised, profit reinvested monthly'],
-    ['Benchmark CAGR', r => pct(r.bench_cagr), ''],
-    ['Alpha (ann.)', r => spct(r.alpha_ann), 'CAGR less benchmark CAGR'],
+    ['Total Return', r => pct(r.total_return), reinvest ? 'Compounded over the window' : 'Sum of the monthly returns'],
+    ['Growth of ₹1', r => '₹' + num(r.growth_of_1), reinvest ? 'Each month’s profit reinvested' : '₹1 kept invested + the profit taken out each month'],
+    [CAGR(), r => pct(r.cagr), reinvest ? 'Annualised, profit reinvested monthly' : 'Simple return per year on the same capital, profit not reinvested'],
+    [`Benchmark ${CAGR()}`, r => pct(r.bench_cagr), ''],
+    ['Alpha (ann.)', r => spct(r.alpha_ann), `${CAGR()} less benchmark ${CAGR()}`],
     ['Volatility', r => pct(r.vol), 'Annualised stdev of monthly returns'],
     ['Benchmark Volatility', r => pct(r.bench_vol), ''],
     ['Downside Deviation', r => pct(r.downside_dev), ''],
     ['Sharpe', r => num(r.sharpe), `Risk-free ${pct(run().rf_avg, 2)} avg over the window`],
     ['Sortino', r => num(r.sortino), ''],
-    ['Calmar', r => num(r.calmar), 'CAGR / |Max DD|'],
-    ['Max Drawdown', r => pct(r.max_dd), ''],
+    ['Calmar', r => num(r.calmar), `${CAGR()} / |Max DD|`],
+    ['Max Drawdown', r => pct(r.max_dd), reinvest ? '' : 'Fall from the peak, as a share of the fixed capital'],
     ['Benchmark Max DD', r => pct(r.bench_max_dd), ''],
     ['Drawdown Duration', r => r.dd_duration + ' mo', 'Longest underwater stretch'],
     ['Win Rate', r => pct(r.win_rate, 1), 'Share of positive months'],
@@ -1636,8 +1684,8 @@ function renderMetrics() {
     ['Avg Positions', r => num(r.avg_stocks, 1), 'Names in the book, monthly average'],
     // Same strategy, measured against each NSE Multi Asset index (model book).
     ...maList().flatMap(k => [
-      [`${maName(k)} CAGR`, () => pct(maMetrics(k).bench_cagr), 'Benchmark, same window'],
-      [`Alpha vs ${maName(k)}`, () => spct(maMetrics(k).alpha_ann), 'CAGR less this index CAGR'],
+      [`${maName(k)} ${CAGR()}`, () => pct(maMetrics(k).bench_cagr), 'Benchmark, same window'],
+      [`Alpha vs ${maName(k)}`, () => spct(maMetrics(k).alpha_ann), `${CAGR()} less this index ${CAGR()}`],
       [`${maName(k)} Volatility`, () => pct(maMetrics(k).bench_vol), ''],
       [`${maName(k)} Max DD`, () => pct(maMetrics(k).bench_max_dd), ''],
       [`Beta vs ${maName(k)}`, () => num(maMetrics(k).beta), 'Realised']
@@ -1650,7 +1698,7 @@ function renderMetrics() {
     <tbody>${rowsSpec.map(([label, fn, note]) => `
       <tr>
         <td>${label}</td>
-        ${VKEYS.map(v => `<td class="mono">${fn(M.runs[`${state.universe}_${v}`])}</td>`).join('')}
+        ${VKEYS.map(v => `<td class="mono">${fn(modelRun(state.universe, v))}</td>`).join('')}
         <td class="text-muted" style="font-size:.68rem">${note}</td>
       </tr>`).join('')}</tbody>`;
 
@@ -1692,19 +1740,19 @@ function renderPeriodRatios() {
   const bbtn = (i, [nm]) => `<button class="nav-btn${i === RATIO_BENCH ? ' active' : ''}" style="font-size:.72rem;padding:.3rem .7rem" onclick="RATIO_BENCH=${i};renderPeriodRatios()">vs ${nm}</button>`;
   el.innerHTML = `
     <div class="text-muted" style="font-size:.75rem;margin-bottom:.5rem">${pname()} · completed months to ${fmtMonth(rows[n - 1].trade_month)} ·
-      read across a row to compare periods · CAGR and the p.a. figures are annualised</div>
+      read across a row to compare periods · ${CAGR()} and the p.a. figures are annualised${reinvest ? '' : ' · profit not reinvested'}</div>
     <div style="overflow-x:auto"><table class="data-table">
       <thead><tr><th>Metric</th>${cols.map(c => `<th${c.na ? ` class="text-muted" title="Needs ${c.L} completed months; ${n} so far"` : ''}>${c.lab}<div style="font-size:.62rem;font-weight:500;opacity:.7">${c.na ? 'n/a yet' : `${c.L} mo`}</div></th>`).join('')}<th>Meaning</th></tr></thead>
       <tbody>
         ${sec(`${pname()} — return & risk`)}
         ${row('Total return', c => S(c.m.total_return))}
-        ${row('CAGR', c => S(c.m.cagr), 'Average growth per year')}
+        ${row(CAGR(), c => S(c.m.cagr), reinvest ? 'Average growth per year' : 'Simple return per year, profit not reinvested')}
         ${row('Volatility', c => Pc(c.m.vol), 'How much returns swing (annualised)')}
         ${row('Downside deviation', c => Pc(c.dd), 'Losing-side swings only')}
         ${row('Sharpe', c => N(c.m.sharpe), 'Return above risk-free per unit of risk; >1 good')}
         ${row('Sortino', c => N(c.m.sortino), 'Like Sharpe, counts only losing swings')}
         ${row('Max drawdown', c => S(c.m.max_dd), 'Worst peak-to-low fall (month-ends)')}
-        ${row('Calmar', c => N(c.m.calmar), 'CAGR ÷ |max drawdown|')}
+        ${row('Calmar', c => N(c.m.calmar), `${CAGR()} ÷ |max drawdown|`)}
         ${row('Best month', c => S(c.m.best_month))}
         ${row('Worst month', c => S(c.m.worst_month))}
         ${row('Positive months', c => `<td class="mono">${c.pos}/${c.L}</td>`)}
@@ -1713,9 +1761,9 @@ function renderPeriodRatios() {
         ${row('Risk-free (avg)', c => Pc(c.rf), 'Used for Sharpe, Sortino, alpha, Treynor')}
         <tr><td colspan="${cols.length + 2}" style="padding-top:.9rem">
           <div style="display:flex;gap:.4rem;flex-wrap:wrap;align-items:center"><b style="margin-right:.4rem">${pname()} measured against</b>${benches.map((b, i) => bbtn(i, b)).join('')}</div></td></tr>
-        ${row(`${bName} CAGR`, c => S(c.bm.cagr), 'The benchmark itself, same months')}
+        ${row(`${bName} ${CAGR()}`, c => S(c.bm.cagr), 'The benchmark itself, same months')}
         ${row(`${bName} max drawdown`, c => S(c.bm.max_dd))}
-        ${row('Excess CAGR', c => S(c.m.alpha_ann), `${pname()} CAGR less ${bName} CAGR`)}
+        ${row(`Excess ${CAGR()}`, c => S(c.m.alpha_ann), `${pname()} ${CAGR()} less ${bName} ${CAGR()}`)}
         ${row('Beta', c => N(c.m.beta), `${pname()} move when ${bName} moves 1%`)}
         ${row('Correlation', c => N(c.m.corr_bench), 'How closely it follows the benchmark')}
         ${row('R²', c => N(c.r2), 'Share of moves explained by the benchmark')}
